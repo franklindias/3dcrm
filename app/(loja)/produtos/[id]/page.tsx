@@ -12,6 +12,8 @@ const notices: Record<string, string> = {
   calculado: "Preço calculado",
   salvo: "Produto salvo",
   recalculado: "Preço recalculado",
+  ajustada: "Prateleira ajustada",
+  arquivado: "Produto arquivado",
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {

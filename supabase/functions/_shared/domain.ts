@@ -573,6 +573,127 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {}
 }
 
+export type ShelfAvailability = "for_sale" | "made_to_order"
+
+export type ShelfStock = {
+  productId: string
+  availability: ShelfAvailability
+  quantity: number
+}
+
+export function adjustShelf(
+  stock: ShelfStock,
+  input: { delta: number; reason: string },
+): { ok: true; quantity: number } | { ok: false; message: string } {
+  if (stock.availability !== "for_sale") {
+    return { ok: false, message: "Produto sob encomenda não tem prateleira." }
+  }
+  const reason = input.reason.trim()
+  if (!reason) return { ok: false, message: "Informe o motivo do ajuste." }
+  if (!Number.isSafeInteger(input.delta) || input.delta === 0) {
+    return { ok: false, message: "Informe quantas peças entram ou saem." }
+  }
+  const quantity = stock.quantity + input.delta
+  if (!Number.isSafeInteger(quantity) || quantity < 0) {
+    return { ok: false, message: "A prateleira não cobre essa saída." }
+  }
+  return { ok: true, quantity }
+}
+
+export type ShelfLine = {
+  id: string
+  productId: string
+  productName: string
+  unitPriceCents: number
+  quantity: number
+  availability: ShelfAvailability
+  takenFromShelf: boolean
+  sentToQueue: boolean
+}
+
+export type ShelfOrder = {
+  status: "draft" | "confirmed" | "ready" | "canceled"
+  lines: ShelfLine[]
+}
+
+export type ShelfBalance = {
+  productId: string
+  quantity: number
+}
+
+export type ShelfTake =
+  | { ok: true; order: ShelfOrder; shelves: ShelfBalance[] }
+  | { ok: false; message: string; order: ShelfOrder; shelves: ShelfBalance[] }
+
+function copyShelfOrder(order: ShelfOrder, shelves: readonly ShelfBalance[]): { order: ShelfOrder; shelves: ShelfBalance[] } {
+  return {
+    order: {
+      status: order.status,
+      lines: order.lines.map((line) => ({ ...line })),
+    },
+    shelves: shelves.map((shelf) => ({ ...shelf })),
+  }
+}
+
+export function takeLineFromShelf(input: {
+  order: ShelfOrder
+  lineId: string
+  shelves: readonly ShelfBalance[]
+}): ShelfTake {
+  const unchanged = copyShelfOrder(input.order, input.shelves)
+  if (input.order.status === "draft") {
+    return { ok: false, message: "O rascunho não mexe na prateleira.", ...unchanged }
+  }
+  if (input.order.status === "ready") {
+    return { ok: false, message: "Esse pedido já está pronto.", ...unchanged }
+  }
+  if (input.order.status !== "confirmed") {
+    return { ok: false, message: "Esse pedido não está confirmado.", ...unchanged }
+  }
+
+  const line = unchanged.order.lines.find((item) => item.id === input.lineId)
+  if (!line) return { ok: false, message: "Essa linha não está no pedido.", ...unchanged }
+  if (line.takenFromShelf || line.sentToQueue) {
+    return { ok: false, message: "Essa linha já foi enviada ou saiu da prateleira.", ...unchanged }
+  }
+  if (line.availability !== "for_sale") {
+    return { ok: false, message: "Produto sob encomenda não tem prateleira.", ...unchanged }
+  }
+
+  const shelf = unchanged.shelves.find((item) => item.productId === line.productId)
+  if (!shelf || shelf.quantity < line.quantity) {
+    return { ok: false, message: "A prateleira não cobre a quantidade da linha.", ...unchanged }
+  }
+
+  shelf.quantity -= line.quantity
+  line.takenFromShelf = true
+  line.sentToQueue = false
+  const everyLineFromShelf = unchanged.order.lines.every((item) => item.takenFromShelf)
+  if (everyLineFromShelf) unchanged.order.status = "ready"
+  return { ok: true, ...unchanged }
+}
+
+export function archiveProduct(input: {
+  availability: ShelfAvailability
+  quantity: number
+}): { ok: true } | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity !== 0) {
+    return { ok: false, message: "A prateleira precisa estar em zero para arquivar." }
+  }
+  return { ok: true }
+}
+
+export function productsForNewSale<T extends { archived: boolean }>(products: readonly T[]): T[] {
+  return products.filter((product) => !product.archived)
+}
+
+export function keptOrderLine(
+  line: { productName: string; unitPriceCents: number },
+  _product: { name: string; unitPriceCents: number; archived: boolean },
+): { productName: string; unitPriceCents: number } {
+  return { productName: line.productName, unitPriceCents: line.unitPriceCents }
+}
+
 const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
 const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
@@ -630,7 +751,7 @@ export type OrderDecision =
 
 export type SaleRecord = {
   id: string
-  status: "draft" | "confirmed" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled"
   confirmedOn: string | null
 }
 
@@ -810,7 +931,7 @@ export function lastSale(
 ): { id: string; confirmedOn: string } | null {
   let best: { id: string; confirmedOn: string } | null = null
   for (const order of orders) {
-    if (order.status !== "confirmed") continue
+    if (order.status !== "confirmed" && order.status !== "ready") continue
     const confirmedOn = order.confirmedOn?.trim() ?? ""
     if (!confirmedOn) continue
     if (best == null || confirmedOn > best.confirmedOn) {

@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
+import { ShelfFulfillment } from "@/app/(loja)/pedidos/shelf-fulfillment"
 import { readOrder, readOrderProducts } from "@/app/(loja)/pedidos/read"
 import { centsToReaisInput, discountToInput } from "@/lib/money"
 
@@ -13,12 +14,15 @@ type PageProps = {
 const notices: Record<string, string> = {
   salvo: "Pedido salvo",
   confirmado: "Pedido confirmado",
+  atendida: "Linha atendida pelo estoque",
+  pronto: "Pedido pronto",
 }
 
 const statusLabel = {
   draft: "Rascunho",
   confirmed: "Confirmado",
   canceled: "Cancelado",
+  ready: "Pronto",
 } as const
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -67,6 +71,11 @@ export default async function Page({ params, searchParams }: PageProps) {
           Não foi possível confirmar o pedido. Tente de novo.
         </p>
       ) : null}
+      {erro && erro !== "confirmar" ? (
+        <p role="alert" className="mt-4 max-w-xl rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
+          {erro}
+        </p>
+      ) : null}
       <OrderForm
         orderId={order.id}
         customers={[]}
@@ -79,11 +88,24 @@ export default async function Page({ params, searchParams }: PageProps) {
           quantity: String(line.quantity),
           price: centsToReaisInput(line.unitPriceCents),
           locked: line.sentToQueue || line.takenFromShelf,
+          fromShelf: line.takenFromShelf,
           productName: line.productName,
         }))}
         discountKind={order.discountKind}
         discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
         confirmable={order.status === "draft"}
+      />
+      <ShelfFulfillment
+        orderId={order.id}
+        status={order.status}
+        lines={order.lines.map((line) => ({
+          id: line.id,
+          productName: line.productName,
+          quantity: line.quantity,
+          availability: line.availability,
+          shelfQuantity: line.shelfQuantity,
+          takenFromShelf: line.takenFromShelf,
+        }))}
       />
     </article>
   )

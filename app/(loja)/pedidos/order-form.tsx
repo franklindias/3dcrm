@@ -20,6 +20,7 @@ export type OrderFormLine = {
   quantity: string
   price: string
   locked: boolean
+  fromShelf: boolean
   productName: string
 }
 
@@ -266,6 +267,9 @@ export function OrderForm({
                   <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
                   <p className="text-sm text-ink">{line.productName}</p>
                   <p className="font-mono text-sm text-ink">Quantidade {line.quantity}</p>
+                  {line.fromShelf ? (
+                    <p className="text-sm text-[#346538]">Atendida pelo estoque</p>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -353,7 +357,7 @@ export function OrderForm({
             nextKey.current += 1
             setLines((current) => [
               ...current,
-              { key, id: null, productId: "", quantity: "1", price: "", locked: false, productName: "" },
+              { key, id: null, productId: "", quantity: "1", price: "", locked: false, fromShelf: false, productName: "" },
             ])
           }}
         >

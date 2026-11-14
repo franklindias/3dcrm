@@ -183,3 +183,27 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
   redirect(`/pedidos/${savedId}?aviso=${acao === "confirmar" ? "confirmado" : "salvo"}`)
 }
+
+export async function takeFromShelf(formData: FormData): Promise<void> {
+  const orderId = Number(String(formData.get("order_id") ?? ""))
+  const lineId = Number(String(formData.get("line_id") ?? ""))
+  if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(lineId) || lineId <= 0) {
+    redirect("/pedidos")
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const { data, error } = await supabase.functions.invoke("orders", {
+    body: { action: "take_from_shelf", orderId, lineId },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) {
+    const message = await invokeError(error)
+    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+  }
+
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${orderId}`)
+  revalidatePath("/produtos")
+  const ready = data && typeof data === "object" && "status" in data && data.status === "ready"
+  redirect(`/pedidos/${orderId}?aviso=${ready ? "pronto" : "atendida"}`)
+}
