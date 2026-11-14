@@ -37,6 +37,7 @@ type OrderFormProps = {
   discountValue: string
   confirmable: boolean
   receivedCents?: number
+  sealed?: boolean
 }
 
 function parseQuantity(raw: string): number | null {
@@ -57,6 +58,7 @@ export function OrderForm({
   discountValue,
   confirmable,
   receivedCents = 0,
+  sealed = false,
 }: OrderFormProps) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(saveOrder, null)
   const [mode, setMode] = useState<"existing" | "new">(customers.length === 0 ? "new" : "existing")
@@ -260,7 +262,7 @@ export function OrderForm({
             <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-sm text-ink">Linha {index + 1}</p>
-                {line.locked ? null : (
+                {line.locked || sealed ? null : (
                   <button
                     type="button"
                     className="text-sm text-ink underline decoration-line underline-offset-4"
@@ -296,6 +298,7 @@ export function OrderForm({
                       name="line_product"
                       value={line.productId}
                       onChange={(event) => chooseProduct(line.key, event.target.value)}
+                      disabled={sealed}
                       className="field"
                     >
                       <option value="">Escolha</option>
@@ -324,6 +327,7 @@ export function OrderForm({
                         inputMode="numeric"
                         value={line.quantity}
                         onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                        readOnly={sealed}
                         className="field"
                       />
                     </div>
@@ -337,6 +341,7 @@ export function OrderForm({
                         inputMode="decimal"
                         value={line.price}
                         onChange={(event) => updateLine(line.key, { price: event.target.value })}
+                        readOnly={sealed}
                         className="field font-mono"
                       />
                     </div>
@@ -354,6 +359,7 @@ export function OrderForm({
                     inputMode="decimal"
                     value={line.price}
                     onChange={(event) => updateLine(line.key, { price: event.target.value })}
+                    readOnly={sealed}
                     className="field font-mono"
                   />
                 </div>
@@ -362,6 +368,7 @@ export function OrderForm({
             </div>
           )
         })}
+        {sealed ? null : (
         <button
           type="button"
           className="self-start text-sm text-ink underline decoration-line underline-offset-4"
@@ -376,6 +383,7 @@ export function OrderForm({
         >
           Incluir linha
         </button>
+        )}
       </fieldset>
 
       <fieldset className="flex flex-col gap-4">
@@ -388,9 +396,10 @@ export function OrderForm({
             <input
               type="radio"
               name="discount_kind"
-              value="reais"
-              checked={kind === "reais"}
-              onChange={() => {
+                  value="reais"
+                  checked={kind === "reais"}
+                  disabled={sealed}
+                  onChange={() => {
                 setKind("reais")
                 setDiscount("")
               }}
@@ -401,9 +410,10 @@ export function OrderForm({
             <input
               type="radio"
               name="discount_kind"
-              value="percent"
-              checked={kind === "percent"}
-              onChange={() => {
+                  value="percent"
+                  checked={kind === "percent"}
+                  disabled={sealed}
+                  onChange={() => {
                 setKind("percent")
                 setDiscount("")
               }}
@@ -421,6 +431,7 @@ export function OrderForm({
             inputMode="decimal"
             value={discount}
             onChange={(event) => setDiscount(event.target.value)}
+            readOnly={sealed}
             aria-describedby={`${nameId}-desconto`}
             placeholder={kind === "reais" ? "0,00" : "10"}
             className="field font-mono"
@@ -457,6 +468,7 @@ export function OrderForm({
         </p>
       ) : null}
 
+      {sealed ? null : (
       <div className="flex flex-wrap gap-3">
         <button
           type="submit"
@@ -480,6 +492,7 @@ export function OrderForm({
           </button>
         ) : null}
       </div>
+      )}
     </form>
   )
 }

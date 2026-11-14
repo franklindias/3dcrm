@@ -698,6 +698,7 @@ const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
 const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
 const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
+const ALREADY_DELIVERED = "Esse pedido já foi entregue."
 const DRAFT_PAYMENT = "O rascunho não recebe pagamento."
 const BELOW_PAID = "O total não pode ficar menor do que já foi pago."
 const PERCENT_SCALE = 10_000
@@ -717,6 +718,7 @@ export type ExistingOrderItem = {
   unitPriceCents: number
   sentToQueue: boolean
   takenFromShelf: boolean
+  canceled?: boolean
 }
 
 export type Discount =
@@ -743,7 +745,7 @@ export type Payment = {
 }
 
 export type Order = {
-  status: "draft" | "confirmed"
+  status: "draft" | "confirmed" | "delivered" | "canceled"
   customerId: string
   quoteId: string | null
   lines: OrderItem[]
@@ -763,7 +765,7 @@ export type OrderDecision =
 
 export type SaleRecord = {
   id: string
-  status: "draft" | "confirmed" | "ready" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
   confirmedOn: string | null
 }
 
@@ -848,10 +850,11 @@ export function draftOrder(input: {
   reaisCents: number | null
   basisPoints: number | null
   existing: readonly ExistingOrderItem[]
-  status?: "draft" | "confirmed"
+  status?: "draft" | "confirmed" | "delivered"
   confirmedOn?: string | null
   payments?: readonly Payment[]
 }): OrderDecision {
+  if (input.status === "delivered") return { ok: false, message: ALREADY_DELIVERED }
   const customerId = input.customerId?.trim() ?? ""
   if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
 
@@ -869,7 +872,7 @@ export function draftOrder(input: {
       seen.add(line.id)
       const current = input.existing.find((item) => item.id === line.id)
       if (!current) return { ok: false, message: "Essa linha não está no pedido." }
-      const locked = current.sentToQueue || current.takenFromShelf
+      const locked = current.sentToQueue || current.takenFromShelf || current.canceled === true
       if (locked && (current.productId !== productId || current.quantity !== line.quantity)) {
         return { ok: false, message: LINE_LOCKED }
       }
@@ -889,7 +892,7 @@ export function draftOrder(input: {
   }
 
   for (const current of input.existing) {
-    if ((current.sentToQueue || current.takenFromShelf) && !seen.has(current.id)) {
+    if ((current.sentToQueue || current.takenFromShelf || current.canceled === true) && !seen.has(current.id)) {
       return { ok: false, message: LINE_LOCKED }
     }
   }
@@ -973,7 +976,7 @@ export function recordPayment(
   order: Order,
   input: { method: string; amountCents: number },
 ): OrderDecision {
-  if (order.status !== "confirmed") {
+  if (order.status !== "confirmed" && order.status !== "delivered" && order.status !== "canceled") {
     return { ok: false, message: DRAFT_PAYMENT }
   }
   if (!isPaymentMethod(input.method)) {
@@ -1177,6 +1180,8 @@ export function rejectQuote(quote: Quote): QuoteDecision {
 }
 
 export function confirmOrder(order: Order, confirmedOn: string): OrderDecision {
+  if (order.status === "delivered") return { ok: false, message: ALREADY_DELIVERED }
+  if (order.status === "canceled") return { ok: false, message: "Esse pedido já foi cancelado." }
   if (order.status !== "draft") {
     return { ok: false, message: "Esse pedido já está confirmado." }
   }
@@ -1200,7 +1205,7 @@ export function lastSale(
 ): { id: string; confirmedOn: string } | null {
   let best: { id: string; confirmedOn: string } | null = null
   for (const order of orders) {
-    if (order.status !== "confirmed" && order.status !== "ready") continue
+    if (order.status !== "confirmed" && order.status !== "ready" && order.status !== "delivered") continue
     const confirmedOn = order.confirmedOn?.trim() ?? ""
     if (!confirmedOn) continue
     if (best == null || confirmedOn > best.confirmedOn) {
@@ -1864,4 +1869,103 @@ export function shelvesBelowMinimum(
     if (shelf.quantity >= shelf.minimum) return []
     return [{ name: shelf.name, quantity: shelf.quantity, minimum: shelf.minimum }]
   })
+}
+
+export type MaterialStock = {
+  shelves: ShelfBalance[]
+  filament: ProductionStock[]
+  packaging: ProductionSku[]
+}
+
+export type SettlementLine = {
+  id: string
+  productId: string
+  quantity: number
+  unitPriceCents: number
+  takenFromShelf: boolean
+  productionStatus: ProductionStatus | null
+  canceled: boolean
+  availability: ShelfAvailability
+}
+
+export type SettlementOrder = {
+  status: "draft" | "confirmed" | "ready" | "delivered" | "canceled"
+  totalCents: number
+  lines: SettlementLine[]
+  payments: Payment[]
+}
+
+export type SettlementDecision =
+  | { ok: true; order: SettlementOrder; stock: MaterialStock }
+  | { ok: false; message: string }
+
+function copyStock(stock: MaterialStock): MaterialStock {
+  return {
+    shelves: stock.shelves.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+    filament: stock.filament.map((item) => ({ type: item.type, color: item.color, grams: item.grams })),
+    packaging: stock.packaging.map((item) => ({ id: item.id, quantity: item.quantity })),
+  }
+}
+
+function copySettlement(order: SettlementOrder): SettlementOrder {
+  return {
+    status: order.status,
+    totalCents: order.totalCents,
+    payments: order.payments.map((payment) => ({ method: payment.method, amountCents: payment.amountCents })),
+    lines: order.lines.map((line) => ({ ...line })),
+  }
+}
+
+export function deliverOrder(input: {
+  order: SettlementOrder
+  stock: MaterialStock
+  deliveredOn: string
+}): SettlementDecision {
+  if (input.order.status !== "confirmed" && input.order.status !== "ready") {
+    return { ok: false, message: "Não foi possível entregar o pedido." }
+  }
+  if (!input.deliveredOn.trim()) return { ok: false, message: "Não foi possível entregar o pedido." }
+
+  const order = copySettlement(input.order)
+  order.status = "delivered"
+  return { ok: true, order, stock: copyStock(input.stock) }
+}
+
+export function cancelOrderLine(input: {
+  order: SettlementOrder
+  lineId: string
+  stock: MaterialStock
+}): SettlementDecision {
+  if (input.order.status === "delivered") return { ok: false, message: ALREADY_DELIVERED }
+  if (input.order.status === "draft") return { ok: false, message: "Confirme o pedido antes de cancelar." }
+  if (input.order.status === "canceled") return { ok: false, message: "Esse pedido já foi cancelado." }
+  if (input.order.status !== "confirmed" && input.order.status !== "ready") {
+    return { ok: false, message: "Não foi possível cancelar a linha." }
+  }
+
+  const order = copySettlement(input.order)
+  const stock = copyStock(input.stock)
+  const line = order.lines.find((item) => item.id === input.lineId)
+  if (!line) return { ok: false, message: "Essa linha não está no pedido." }
+  if (line.canceled) return { ok: false, message: "Essa linha já foi cancelada." }
+
+  if (line.takenFromShelf || line.productionStatus === "ready") {
+    if (line.availability !== "for_sale") {
+      return { ok: false, message: "Produto sob encomenda não tem prateleira." }
+    }
+    const shelf = stock.shelves.find((item) => item.productId === line.productId)
+    if (shelf) shelf.quantity += line.quantity
+    else stock.shelves.push({ productId: line.productId, quantity: line.quantity })
+  }
+
+  line.canceled = true
+  const active = order.lines.filter((item) => !item.canceled)
+  if (active.length === 0) order.status = "canceled"
+  else if (active.every((item) => item.takenFromShelf || item.productionStatus === "ready")) {
+    order.status = "ready"
+  } else {
+    order.status = "confirmed"
+  }
+
+  return { ok: true, order, stock }
 }

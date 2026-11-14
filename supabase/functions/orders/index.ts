@@ -2,20 +2,25 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.1
 import { z } from "npm:zod@3.25.76"
 import {
   acceptQuote,
+  cancelOrderLine,
   confirmOrder,
   customersForNewSale,
+  deliverOrder,
   draftOrder,
   prepareCustomer,
+  priceOrder,
   recordPayment,
   rejectQuote,
   reviseQuote,
   sendQuote,
   takeLineFromShelf,
   type ExistingOrderItem,
+  type MaterialStock,
   type OrderItemInput,
   type Payment,
   type Quote,
   type QuoteLine,
+  type SettlementOrder,
   type ShelfAvailability,
   type ShelfLine,
 } from "../_shared/domain.ts"
@@ -54,6 +59,13 @@ const knownErrors = [
   "Esse pedido já está pronto.",
   "Esse pedido não está confirmado.",
   "Esse produto está arquivado e fica fora da venda nova.",
+  "Esse pedido já foi entregue.",
+  "Confirme o pedido antes de entregar.",
+  "Não foi possível entregar o pedido.",
+  "Confirme o pedido antes de cancelar.",
+  "Essa linha já foi cancelada.",
+  "Esse pedido já foi cancelado.",
+  "Não foi possível cancelar a linha.",
 ]
 
 const lineSchema = z.object({
@@ -119,6 +131,15 @@ const requestBody = z.union([
     orderId: z.number().int().positive(),
     lineId: z.number().int().positive(),
   }),
+  z.object({
+    action: z.literal("deliver"),
+    orderId: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal("cancel_line"),
+    orderId: z.number().int().positive(),
+    lineId: z.number().int().positive(),
+  }),
 ])
 
 type SaveCommand = Extract<z.infer<typeof requestBody>, { action: "save" }>
@@ -142,6 +163,8 @@ type LineRow = {
   unit_price_cents: number | string
   sent_to_queue: boolean
   taken_from_shelf: boolean
+  production_status: "waiting" | "printing" | "ready" | null
+  canceled: boolean
 }
 
 type PaymentRow = {
@@ -211,6 +234,7 @@ function existingLine(row: LineRow): ExistingOrderItem {
     unitPriceCents: asInt(row.unit_price_cents, "Informe o preço da linha."),
     sentToQueue: row.sent_to_queue,
     takenFromShelf: row.taken_from_shelf,
+    canceled: row.canceled,
   }
 }
 
@@ -229,7 +253,7 @@ async function loadOrder(
 
   const { data: lines, error: lineError } = await supabase
     .from("order_items")
-    .select("id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf")
+    .select("id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled")
     .eq("order_id", orderId)
     .order("position", { ascending: true })
 
@@ -300,6 +324,8 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
 
   if (command.orderId != null) {
     const loaded = await loadOrder(supabase, command.orderId)
+    if (loaded.order.status === "delivered") throw new Error("Esse pedido já foi entregue.")
+    if (loaded.order.status === "canceled") throw new Error("Esse pedido já foi cancelado.")
     if (loaded.order.status === "draft") status = "draft"
     else if (loaded.order.status === "confirmed" || loaded.order.status === "ready") status = "confirmed"
     else throw new Error("Não foi possível salvar o pedido.")
@@ -376,9 +402,11 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
 async function pay(supabase: SupabaseClient, command: PayCommand): Promise<Response> {
   const label = "Não foi possível lançar o pagamento."
   const loaded = await loadOrder(supabase, command.orderId, label)
-  if (loaded.order.status !== "draft" && loaded.order.status !== "confirmed") throw new Error(label)
-  const status = loaded.order.status === "confirmed" ? "confirmed" : "draft"
-
+  const stored = loaded.order.status
+  if (stored === "draft") throw new Error("O rascunho não recebe pagamento.")
+  if (stored !== "confirmed" && stored !== "ready" && stored !== "delivered" && stored !== "canceled") {
+    throw new Error(label)
+  }
   const reaisCents = loaded.order.discount_kind === "reais"
     ? asInt(loaded.order.discount_cents, label)
     : null
@@ -391,13 +419,19 @@ async function pay(supabase: SupabaseClient, command: PayCommand): Promise<Respo
     reaisCents,
     basisPoints,
     existing: loaded.lines.map(existingLine),
-    status,
+    status: "confirmed",
     confirmedOn: loaded.order.confirmed_at ? new Date(loaded.order.confirmed_at).toISOString() : null,
     payments: await loadPayments(supabase, command.orderId, label),
   })
   if (!decision.ok) throw new Error(decision.message)
 
-  const recorded = recordPayment(decision.order, {
+  const payable = stored === "delivered"
+    ? { ...decision.order, status: "delivered" as const }
+    : stored === "canceled"
+    ? { ...decision.order, status: "canceled" as const }
+    : decision.order
+
+  const recorded = recordPayment(payable, {
     method: command.method,
     amountCents: command.amountCents,
   })
@@ -418,8 +452,164 @@ function shelfAvailability(value: string): ShelfAvailability | null {
   return null
 }
 
+async function loadStock(supabase: SupabaseClient, label: string): Promise<MaterialStock> {
+  const [shelves, filaments, skus] = await Promise.all([
+    supabase.from("shelf_stock").select("product_id, quantity"),
+    supabase.from("filaments").select("type, color, grams"),
+    supabase.from("skus").select("id, quantity"),
+  ])
+  if (shelves.error || filaments.error || skus.error) throw new Error(label)
+  return {
+    shelves: (shelves.data ?? []).map((row) => ({
+      productId: String(row.product_id),
+      quantity: Number(row.quantity),
+    })),
+    filament: (filaments.data ?? []).map((row) => ({
+      type: String(row.type),
+      color: String(row.color),
+      grams: Number(row.grams),
+    })),
+    packaging: (skus.data ?? []).map((row) => ({
+      id: String(row.id),
+      quantity: Number(row.quantity),
+    })),
+  }
+}
+
+function sameNumbers(before: MaterialStock, after: MaterialStock): boolean {
+  const shelf = before.shelves.every((item, index) => {
+    const next = after.shelves[index]
+    return next != null && next.productId === item.productId && next.quantity === item.quantity
+  })
+  const filament = before.filament.every((item, index) => {
+    const next = after.filament[index]
+    return next != null && next.type === item.type && next.color === item.color && next.grams === item.grams
+  })
+  const packaging = before.packaging.every((item, index) => {
+    const next = after.packaging[index]
+    return next != null && next.id === item.id && next.quantity === item.quantity
+  })
+  return shelf && filament && packaging
+    && before.shelves.length === after.shelves.length
+    && before.filament.length === after.filament.length
+    && before.packaging.length === after.packaging.length
+}
+
+async function settlementOrder(
+  supabase: SupabaseClient,
+  orderId: number,
+  label: string,
+): Promise<{ order: SettlementOrder; stock: MaterialStock }> {
+  const loaded = await loadOrder(supabase, orderId, label)
+  const status = loaded.order.status === "draft"
+    || loaded.order.status === "confirmed"
+    || loaded.order.status === "ready"
+    || loaded.order.status === "delivered"
+    || loaded.order.status === "canceled"
+    ? loaded.order.status
+    : null
+  if (!status) throw new Error(label)
+
+  const productIds = [...new Set(loaded.lines.map((line) => Number(line.product_id)))]
+  const { data: products, error } = await supabase
+    .from("products")
+    .select("id, availability")
+    .in("id", productIds)
+  if (error || (products?.length ?? 0) !== productIds.length) throw new Error("Escolha um produto da loja.")
+  const availability = new Map(products.map((row) => [Number(row.id), String(row.availability)]))
+
+  const reaisCents = loaded.order.discount_kind === "reais"
+    ? asInt(loaded.order.discount_cents, label)
+    : null
+  const basisPoints = loaded.order.discount_kind === "percent"
+    ? asInt(loaded.order.discount_bps, label)
+    : null
+  const priced = priceOrder({
+    lines: loaded.lines.map((line) => ({
+      quantity: asInt(line.quantity, "Informe a quantidade da linha."),
+      unitPriceCents: asInt(line.unit_price_cents, "Informe o preço da linha."),
+    })),
+    reaisCents,
+    basisPoints,
+  })
+  if (!priced.ok) throw new Error(priced.message)
+
+  const lines = loaded.lines.map((line) => {
+    const kind = shelfAvailability(availability.get(Number(line.product_id)) ?? "")
+    if (!kind) throw new Error("Escolha um produto da loja.")
+    const production = line.production_status
+    return {
+      id: String(line.id),
+      productId: String(line.product_id),
+      quantity: asInt(line.quantity, "Informe a quantidade da linha."),
+      unitPriceCents: asInt(line.unit_price_cents, "Informe o preço da linha."),
+      takenFromShelf: line.taken_from_shelf,
+      productionStatus: production === "waiting" || production === "printing" || production === "ready"
+        ? production
+        : null,
+      canceled: line.canceled,
+      availability: kind,
+    }
+  })
+
+  return {
+    order: {
+      status,
+      totalCents: priced.totalCents,
+      lines,
+      payments: await loadPayments(supabase, orderId, label),
+    },
+    stock: await loadStock(supabase, label),
+  }
+}
+
+async function deliver(supabase: SupabaseClient, orderId: number): Promise<Response> {
+  const label = "Não foi possível entregar o pedido."
+  const current = await settlementOrder(supabase, orderId, label)
+  const decision = deliverOrder({
+    order: current.order,
+    stock: current.stock,
+    deliveredOn: new Date().toISOString(),
+  })
+  if (!decision.ok) throw new Error(decision.message)
+  if (!sameNumbers(current.stock, decision.stock)) throw new Error(label)
+  if (decision.order.totalCents !== current.order.totalCents) throw new Error(label)
+
+  const { data, error } = await supabase.rpc("deliver_order", { p_order_id: orderId })
+  if (error) throw new Error(error.message)
+  return json(data)
+}
+
+async function cancelLine(supabase: SupabaseClient, orderId: number, lineId: number): Promise<Response> {
+  const label = "Não foi possível cancelar a linha."
+  const current = await settlementOrder(supabase, orderId, label)
+  const decision = cancelOrderLine({
+    order: current.order,
+    lineId: String(lineId),
+    stock: current.stock,
+  })
+  if (!decision.ok) throw new Error(decision.message)
+  if (!sameNumbers(
+    { shelves: [], filament: current.stock.filament, packaging: current.stock.packaging },
+    { shelves: [], filament: decision.stock.filament, packaging: decision.stock.packaging },
+  )) {
+    throw new Error(label)
+  }
+  const kept = decision.order.payments.length === current.order.payments.length
+    && decision.order.payments.every((payment, index) => payment.amountCents === current.order.payments[index]?.amountCents)
+  if (!kept) throw new Error(label)
+
+  const { data, error } = await supabase.rpc("cancel_order_item", {
+    p_order_id: orderId,
+    p_line_id: lineId,
+  })
+  if (error) throw new Error(error.message)
+  return json(data)
+}
+
 async function takeFromShelf(supabase: SupabaseClient, orderId: number, lineId: number): Promise<Response> {
   const loaded = await loadOrder(supabase, orderId)
+  if (loaded.order.status === "delivered") throw new Error("Esse pedido já foi entregue.")
   const productIds = [...new Set(loaded.lines.map((line) => Number(line.product_id)))]
   const { data: products, error: productError } = await supabase
     .from("products")
@@ -670,6 +860,8 @@ function failureFallback(action: string): string {
   if (action === "save-quote") return "Não foi possível salvar o orçamento."
   if (action === "confirm") return "Não foi possível confirmar o pedido."
   if (action === "pay") return "Não foi possível lançar o pagamento."
+  if (action === "deliver") return "Não foi possível entregar o pedido."
+  if (action === "cancel_line") return "Não foi possível cancelar a linha."
   return "Não foi possível salvar o pedido."
 }
 
@@ -710,6 +902,10 @@ Deno.serve(async (req) => {
         return await pay(supabase, command)
       case "take_from_shelf":
         return await takeFromShelf(supabase, command.orderId, command.lineId)
+      case "deliver":
+        return await deliver(supabase, command.orderId)
+      case "cancel_line":
+        return await cancelLine(supabase, command.orderId, command.lineId)
       case "reject-quote":
         return await rejectStoredQuote(supabase, command.quoteId)
       case "save-quote":

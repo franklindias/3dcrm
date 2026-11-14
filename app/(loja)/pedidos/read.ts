@@ -31,6 +31,7 @@ export type OrderItemView = {
   availability: "for_sale" | "made_to_order"
   shelfQuantity: number
   productionStatus: "waiting" | "printing" | "ready" | null
+  canceled: boolean
 }
 
 export type PaymentView = {
@@ -41,7 +42,7 @@ export type PaymentView = {
 
 export type OrderView = {
   id: number
-  status: "draft" | "confirmed" | "ready" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
   customerId: string
   customerName: string
   lines: OrderItemView[]
@@ -82,7 +83,13 @@ function embeddedName(value: unknown): string {
 }
 
 function saleStatus(status: string): SaleRecord["status"] {
-  if (status === "confirmed" || status === "canceled" || status === "draft" || status === "ready") return status
+  if (
+    status === "confirmed"
+    || status === "canceled"
+    || status === "draft"
+    || status === "ready"
+    || status === "delivered"
+  ) return status
   return "draft"
 }
 
@@ -146,6 +153,7 @@ type LineRow = {
   sent_to_queue: boolean
   taken_from_shelf: boolean
   production_status: "waiting" | "printing" | "ready" | null
+  canceled: boolean
   position: number
   product_name: string | null
   products: unknown
@@ -201,6 +209,7 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
       availability: facts.availability,
       shelfQuantity: facts.shelfQuantity,
       productionStatus: line.production_status ?? null,
+      canceled: line.canceled,
     }
   })
   const priced = priceOrder({
@@ -234,7 +243,7 @@ async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error:
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("order_items")
-    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, position, product_name, products(name, availability, shelf_stock(quantity))")
+    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled, position, product_name, products(name, availability, shelf_stock(quantity))")
     .in("order_id", orderIds)
     .order("position", { ascending: true })
 

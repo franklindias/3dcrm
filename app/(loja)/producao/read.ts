@@ -114,6 +114,7 @@ type ItemRow = {
   taken_from_shelf: boolean
   production_status: ProductionStatus | null
   printer_id: number | string | null
+  canceled: boolean
 }
 
 type OrderRow = {
@@ -161,7 +162,7 @@ export async function readProduction(): Promise<{
       ? Promise.resolve({ data: [], error: null })
       : supabase
         .from("order_items")
-        .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id")
+        .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id, canceled")
         .in("order_id", orderIds)
         .order("id", { ascending: true }),
     supabase
@@ -365,6 +366,7 @@ export async function readProduction(): Promise<{
     const quantity = asInt(row.quantity)
     const unitPriceCents = asInt(row.unit_price_cents)
     if (id == null || orderId == null || productId == null || quantity == null || unitPriceCents == null) continue
+    if (row.canceled) continue
 
     const group = linesByOrder.get(orderId) ?? []
     group.push({
