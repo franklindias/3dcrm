@@ -4,9 +4,13 @@
 
 **Blocked by:** 01 Casca autenticada
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A compra soma a quantidade, grava o custo unitário pago e cria o gasto
-- [ ] Uma compra seguinte substitui o custo unitário por o dela
-- [ ] O ajuste pede motivo e muda a quantidade sem criar uma compra
-- [ ] Insumo abaixo do mínimo fica marcado na lista
+- [x] A compra soma a quantidade, grava o custo unitário pago e cria o gasto
+- [x] Uma compra seguinte substitui o custo unitário por o dela
+- [x] O ajuste pede motivo e muda a quantidade sem criar uma compra
+- [x] Insumo abaixo do mínimo fica marcado na lista
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `052ed41`. A migration `20261114044230_compra_de_insumo.sql` já está no projeto hospedado.
