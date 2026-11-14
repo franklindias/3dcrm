@@ -4,15 +4,19 @@
 
 **Blocked by:** 01 Tipo e casca
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A busca por nome e telefone filtra a lista, e a busca vazia conserva as linhas da consulta
-- [ ] Os filtros ativos aparecem em chips e dá para limpar um ou todos
-- [ ] A página tem 20 registros, fica no endereço e mostra “1–20 de N”
-- [ ] A linha abre a ficha e o cabeçalho da tabela permanece na rolagem
-- [ ] O vazio e o erro ficam dentro da moldura da tabela
-- [ ] Cadastrar e editar abrem um drawer que fecha sem salvar e, ao salvar, atualiza a lista
-- [ ] Abaixo de 720 px o drawer ocupa a tela e o foco permanece nele enquanto está aberto
-- [ ] Dá para ver ativos, arquivados e os aniversariantes dos próximos 7 dias
-- [ ] A ficha separa Dados e Pedidos, e a aba fica no endereço
-- [ ] Arquivar pede confirmação e tira o cliente da venda nova sem apagá-lo
+- [x] A busca por nome e telefone filtra a lista, e a busca vazia conserva as linhas da consulta
+- [x] Os filtros ativos aparecem em chips e dá para limpar um ou todos
+- [x] A página tem 20 registros, fica no endereço e mostra “1–20 de N”
+- [x] A linha abre a ficha e o cabeçalho da tabela permanece na rolagem
+- [x] O vazio e o erro ficam dentro da moldura da tabela
+- [x] Cadastrar e editar abrem um drawer que fecha sem salvar e, ao salvar, atualiza a lista
+- [x] Abaixo de 720 px o drawer ocupa a tela e o foco permanece nele enquanto está aberto
+- [x] Dá para ver ativos, arquivados e os aniversariantes dos próximos 7 dias
+- [x] A ficha separa Dados e Pedidos, e a aba fica no endereço
+- [x] Arquivar pede confirmação e tira o cliente da venda nova sem apagá-lo
+
+## Comments
+
+Entrou em `integration/redesenho-do-painel` no commit `a054d00`. O contrato da lista está em `lib/list.ts`, com o teste em `list_test.ts`. O erro de leitura ficou desenhado na moldura; uma falha real de banco não foi provocada.
