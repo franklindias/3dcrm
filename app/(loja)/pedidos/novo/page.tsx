@@ -41,6 +41,7 @@ export default async function Page() {
             quantity: "1",
             price: "",
             locked: false,
+            fromShelf: false,
             productName: "",
           }]}
           discountKind="reais"

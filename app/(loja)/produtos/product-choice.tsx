@@ -48,6 +48,9 @@ export function ProductChoice({
                     <Link href={`/produtos/${item.id}`} className="underline decoration-line underline-offset-4">
                       {item.name}
                     </Link>
+                    {item.archived ? (
+                      <span className="rounded-[6px] bg-attention-bg px-2 py-1 text-attention">Arquivado</span>
+                    ) : null}
                     {item.staleCost ? (
                       <span className="rounded-[6px] bg-attention-bg px-2 py-1 text-attention">{item.staleCost}</span>
                     ) : null}

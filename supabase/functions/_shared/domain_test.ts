@@ -3,15 +3,20 @@ import { assertEquals, assertThrows } from "jsr:@std/assert@1"
 import {
   acceptPrinter,
   adjustFilament,
+  adjustShelf,
   adjustSku,
   blockedConnections,
   acceptQuote,
+  archiveProduct,
   confirmOrder,
   draftOrder,
+  keptOrderLine,
   rejectQuote,
   reviseQuote,
   sendQuote,
   lastSale,
+  productsForNewSale,
+  takeLineFromShelf,
   listSkus,
   metricView,
   purchaseSku,
@@ -1159,6 +1164,197 @@ Deno.test("a última venda é o pedido confirmado mais recente que não foi canc
     { id: "mesmo-dia", confirmedOn: "2026-11-10T15:00:00.000Z" },
   )
   assertEquals(lastSale([{ id: "rascunho", status: "draft", confirmedOn: null }]), null)
+})
+
+Deno.test("um ajuste com motivo soma peças na prateleira de um produto à venda", () => {
+  const result = adjustShelf(
+    { productId: "suporte", availability: "for_sale", quantity: 2 },
+    { delta: 4, reason: "Contagem da oficina" },
+  )
+
+  assertEquals(result, { ok: true, quantity: 6 })
+})
+
+Deno.test("um ajuste com motivo tira peças da prateleira", () => {
+  const result = adjustShelf(
+    { productId: "suporte", availability: "for_sale", quantity: 6 },
+    { delta: -4, reason: "Peça rachada" },
+  )
+
+  assertEquals(result, { ok: true, quantity: 2 })
+})
+
+Deno.test("ajuste sem motivo não muda a prateleira", () => {
+  assertEquals(
+    adjustShelf(
+      { productId: "suporte", availability: "for_sale", quantity: 6 },
+      { delta: -1, reason: "   " },
+    ),
+    { ok: false, message: "Informe o motivo do ajuste." },
+  )
+})
+
+Deno.test("a saída não deixa a prateleira negativa", () => {
+  assertEquals(
+    adjustShelf(
+      { productId: "suporte", availability: "for_sale", quantity: 2 },
+      { delta: -3, reason: "Contagem da oficina" },
+    ),
+    { ok: false, message: "A prateleira não cobre essa saída." },
+  )
+})
+
+Deno.test("produto sob encomenda não tem prateleira", () => {
+  assertEquals(
+    adjustShelf(
+      { productId: "vaso", availability: "made_to_order", quantity: 0 },
+      { delta: 3, reason: "Contagem da oficina" },
+    ),
+    { ok: false, message: "Produto sob encomenda não tem prateleira." },
+  )
+})
+
+const suporteNaPrateleira = {
+  id: "linha-1",
+  productId: "suporte",
+  productName: "Suporte de câmera",
+  unitPriceCents: 4_500,
+  quantity: 2,
+  availability: "for_sale" as const,
+  takenFromShelf: false,
+  sentToQueue: false,
+}
+
+Deno.test("o rascunho não tira peça da prateleira", () => {
+  const result = takeLineFromShelf({
+    order: { status: "draft", lines: [suporteNaPrateleira] },
+    lineId: "linha-1",
+    shelves: [{ productId: "suporte", quantity: 5 }],
+  })
+
+  assertEquals(result.ok, false)
+  if (result.ok) return
+  assertEquals(result.message, "O rascunho não mexe na prateleira.")
+  assertEquals(result.shelves, [{ productId: "suporte", quantity: 5 }])
+  assertEquals(result.order.lines[0].takenFromShelf, false)
+  assertEquals(result.order.lines[0].sentToQueue, false)
+  assertEquals(result.order.status, "draft")
+})
+
+Deno.test("a linha sai da prateleira só quando o saldo cobre a quantidade inteira", () => {
+  const short = takeLineFromShelf({
+    order: { status: "confirmed", lines: [{ ...suporteNaPrateleira, quantity: 3 }] },
+    lineId: "linha-1",
+    shelves: [{ productId: "suporte", quantity: 2 }],
+  })
+  assertEquals(short.ok, false)
+  if (short.ok) return
+  assertEquals(short.message, "A prateleira não cobre a quantidade da linha.")
+  assertEquals(short.shelves, [{ productId: "suporte", quantity: 2 }])
+  assertEquals(short.order.lines[0].takenFromShelf, false)
+  assertEquals(short.order.status, "confirmed")
+
+  const covered = takeLineFromShelf({
+    order: { status: "confirmed", lines: [suporteNaPrateleira] },
+    lineId: "linha-1",
+    shelves: [{ productId: "suporte", quantity: 5 }],
+  })
+  assertEquals(covered.ok, true)
+  if (!covered.ok) return
+  assertEquals(covered.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(covered.order.lines[0].takenFromShelf, true)
+  assertEquals(covered.order.lines[0].sentToQueue, false)
+  assertEquals(covered.order.lines[0].productName, "Suporte de câmera")
+  assertEquals(covered.order.lines[0].unitPriceCents, 4_500)
+  assertEquals(covered.order.status, "ready")
+})
+
+Deno.test("quando toda linha sai da prateleira o pedido fica pronto", () => {
+  const vaso = {
+    id: "linha-2",
+    productId: "vaso",
+    productName: "Vaso baixo",
+    unitPriceCents: 3_200,
+    quantity: 1,
+    availability: "for_sale" as const,
+    takenFromShelf: false,
+    sentToQueue: false,
+  }
+  const first = takeLineFromShelf({
+    order: { status: "confirmed", lines: [suporteNaPrateleira, vaso] },
+    lineId: "linha-1",
+    shelves: [
+      { productId: "suporte", quantity: 4 },
+      { productId: "vaso", quantity: 1 },
+    ],
+  })
+  assertEquals(first.ok, true)
+  if (!first.ok) return
+  assertEquals(first.order.status, "confirmed")
+  assertEquals(first.shelves, [
+    { productId: "suporte", quantity: 2 },
+    { productId: "vaso", quantity: 1 },
+  ])
+  assertEquals(first.order.lines[0].takenFromShelf, true)
+  assertEquals(first.order.lines[1].takenFromShelf, false)
+
+  const second = takeLineFromShelf({
+    order: first.order,
+    lineId: "linha-2",
+    shelves: first.shelves,
+  })
+  assertEquals(second.ok, true)
+  if (!second.ok) return
+  assertEquals(second.order.status, "ready")
+  assertEquals(second.shelves, [
+    { productId: "suporte", quantity: 2 },
+    { productId: "vaso", quantity: 0 },
+  ])
+  assertEquals(second.order.lines[1].takenFromShelf, true)
+  assertEquals(second.order.lines[1].sentToQueue, false)
+  assertEquals(second.order.lines[1].unitPriceCents, 3_200)
+})
+
+Deno.test("sob encomenda não sai de uma prateleira", () => {
+  const result = takeLineFromShelf({
+    order: {
+      status: "confirmed",
+      lines: [{ ...suporteNaPrateleira, productId: "vaso", availability: "made_to_order" }],
+    },
+    lineId: "linha-1",
+    shelves: [],
+  })
+  assertEquals(result.ok, false)
+  if (result.ok) return
+  assertEquals(result.message, "Produto sob encomenda não tem prateleira.")
+  assertEquals(result.shelves, [])
+  assertEquals(result.order.lines[0].takenFromShelf, false)
+})
+
+Deno.test("arquivar só é possível com a prateleira em zero", () => {
+  assertEquals(
+    archiveProduct({ availability: "for_sale", quantity: 2 }),
+    { ok: false, message: "A prateleira precisa estar em zero para arquivar." },
+  )
+  assertEquals(archiveProduct({ availability: "for_sale", quantity: 0 }), { ok: true })
+  assertEquals(archiveProduct({ availability: "made_to_order", quantity: 0 }), { ok: true })
+})
+
+Deno.test("produto arquivado sai da venda nova e o pedido antigo conserva nome e preço", () => {
+  assertEquals(
+    productsForNewSale([
+      { id: "suporte", name: "Suporte de câmera", unitPriceCents: 4_500, archived: true },
+      { id: "vaso", name: "Vaso baixo", unitPriceCents: 3_200, archived: false },
+    ]).map((product) => product.id),
+    ["vaso"],
+  )
+  assertEquals(
+    keptOrderLine(
+      { productName: "Suporte de câmera", unitPriceCents: 4_500 },
+      { name: "Suporte renomeado", unitPriceCents: 9_900, archived: true },
+    ),
+    { productName: "Suporte de câmera", unitPriceCents: 4_500 },
+  )
 })
 
 Deno.test("o webhook de teste e o evento que não é métrica não sincronizam", () => {

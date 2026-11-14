@@ -4,12 +4,16 @@
 
 **Blocked by:** 09 Pedido confirmado
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Um ajuste com motivo soma ou tira peças da prateleira
-- [ ] O rascunho não mexe nesse saldo
-- [ ] A linha só sai da prateleira se o saldo cobre a quantidade inteira
-- [ ] O saldo cai nesse momento e a linha fica atendida pelo estoque
-- [ ] Quando toda linha está atendida pelo estoque, o pedido fica pronto
-- [ ] Arquivar o produto só é possível com a prateleira em zero
-- [ ] Produto arquivado sai da venda nova, e o pedido antigo conserva o nome e o preço
+- [x] Um ajuste com motivo soma ou tira peças da prateleira
+- [x] O rascunho não mexe nesse saldo
+- [x] A linha só sai da prateleira se o saldo cobre a quantidade inteira
+- [x] O saldo cai nesse momento e a linha fica atendida pelo estoque
+- [x] Quando toda linha está atendida pelo estoque, o pedido fica pronto
+- [x] Arquivar o produto só é possível com a prateleira em zero
+- [x] Produto arquivado sai da venda nova, e o pedido antigo conserva o nome e o preço
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `7da83f4`. A migration `20261114070939_prateleira_no_pedido.sql` e as funções `inventory` e `orders` já estão no projeto hospedado.

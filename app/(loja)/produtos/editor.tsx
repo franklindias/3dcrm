@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ProductForm } from "@/app/(loja)/produtos/product-form"
+import { ShelfPanel } from "@/app/(loja)/produtos/shelf-panel"
 import { RecalculateForm } from "@/app/(loja)/produtos/recalculate-form"
 import { readProductDraft } from "@/app/(loja)/produtos/read"
 
@@ -47,6 +48,14 @@ export async function ProductEditor({
         key={`${draft.productId ?? "novo"}:${draft.suggested ?? ""}:${draft.base}:${draft.filaments.map((line) => `${line.type}/${line.color}/${line.grams}`).join("|")}:${draft.packaging.map((line) => `${line.skuId}/${line.quantity}`).join("|")}`}
         defaults={draft}
       />
+      {draft.productId != null ? (
+        <ShelfPanel
+          productId={draft.productId}
+          availability={draft.availability}
+          quantity={draft.shelfQuantity}
+          archived={draft.archived}
+        />
+      ) : null}
     </article>
   )
 }

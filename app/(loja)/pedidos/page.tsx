@@ -16,6 +16,7 @@ const statusLabel = {
   draft: "Rascunho",
   confirmed: "Confirmado",
   canceled: "Cancelado",
+  ready: "Pronto",
 } as const
 
 export default async function Page() {

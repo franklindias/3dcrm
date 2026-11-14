@@ -4,14 +4,18 @@
 
 **Blocked by:** 09 Pedido confirmado
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Confirmar o pedido não coloca a linha na fila
-- [ ] Dá para enviar linhas de pedidos diferentes no mesmo gesto
-- [ ] A quantidade inteira da linha tem um estado só
-- [ ] A impressora fica registrada e o preço cobrado não muda
-- [ ] O tempo real não é pedido
-- [ ] Concluir baixa os gramas sugeridos pela composição vezes a quantidade, com ajuste possível, e baixa a embalagem
-- [ ] Concluir de novo não baixa outra vez
-- [ ] Falhar baixa só o filamento, guarda a tentativa e devolve a linha para aguardando
-- [ ] Se os gramas não couberem no saldo, a tela avisa e a baixa acontece mesmo assim
+- [x] Confirmar o pedido não coloca a linha na fila
+- [x] Dá para enviar linhas de pedidos diferentes no mesmo gesto
+- [x] A quantidade inteira da linha tem um estado só
+- [x] A impressora fica registrada e o preço cobrado não muda
+- [x] O tempo real não é pedido
+- [x] Concluir baixa os gramas sugeridos pela composição vezes a quantidade, com ajuste possível, e baixa a embalagem
+- [x] Concluir de novo não baixa outra vez
+- [x] Falhar baixa só o filamento, guarda a tentativa e devolve a linha para aguardando
+- [x] Se os gramas não couberem no saldo, a tela avisa e a baixa acontece mesmo assim
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `60794b9`. A migration `20261114070636_fila_de_producao.sql` e a função `production` já estão no projeto hospedado.

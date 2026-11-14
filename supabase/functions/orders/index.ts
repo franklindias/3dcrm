@@ -9,10 +9,13 @@ import {
   rejectQuote,
   reviseQuote,
   sendQuote,
+  takeLineFromShelf,
   type ExistingOrderItem,
   type OrderItemInput,
   type Quote,
   type QuoteLine,
+  type ShelfAvailability,
+  type ShelfLine,
 } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -38,6 +41,13 @@ const knownErrors = [
   "Não foi possível salvar o orçamento.",
   "Não foi possível aceitar o orçamento.",
   "Não foi possível recusar o orçamento.",
+  "O rascunho não mexe na prateleira.",
+  "A prateleira não cobre a quantidade da linha.",
+  "Produto sob encomenda não tem prateleira.",
+  "Esse pedido já está pronto.",
+  "Esse pedido não está confirmado.",
+  "Esse produto está arquivado e fica fora da venda nova.",
+  "O total não pode ficar menor do que já foi pago.",
 ]
 
 const lineSchema = z.object({
@@ -91,6 +101,11 @@ const requestBody = z.union([
   z.object({
     action: z.literal("reject-quote"),
     quoteId: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal("take_from_shelf"),
+    orderId: z.number().int().positive(),
+    lineId: z.number().int().positive(),
   }),
 ])
 
@@ -200,10 +215,26 @@ async function loadOrder(supabase: SupabaseClient, orderId: number): Promise<{ o
   return { order: data as OrderRow, lines: lines as LineRow[] }
 }
 
-async function assertProducts(supabase: SupabaseClient, productIds: number[]): Promise<void> {
-  const ids = [...new Set(productIds)]
-  const { data, error } = await supabase.from("products").select("id").in("id", ids)
+async function assertProducts(
+  supabase: SupabaseClient,
+  lines: readonly { id: number | null; productId: number }[],
+  existing: readonly ExistingOrderItem[],
+): Promise<void> {
+  const ids = [...new Set(lines.map((line) => line.productId))]
+  const { data, error } = await supabase.from("products").select("id, archived_at").in("id", ids)
   if (error || (data?.length ?? 0) !== ids.length) throw new Error("Escolha um produto da loja.")
+  const archived = new Set(
+    (data ?? [])
+      .filter((row) => row.archived_at != null)
+      .map((row) => Number(row.id)),
+  )
+  for (const line of lines) {
+    if (!archived.has(line.productId)) continue
+    const current = line.id == null ? undefined : existing.find((item) => item.id === String(line.id))
+    if (!current || current.productId !== String(line.productId)) {
+      throw new Error("Esse produto está arquivado e fica fora da venda nova.")
+    }
+  }
 }
 
 function persistedLines(lines: readonly OrderItemInput[]) {
@@ -229,10 +260,9 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
 
   if (command.orderId != null) {
     const loaded = await loadOrder(supabase, command.orderId)
-    if (loaded.order.status !== "draft" && loaded.order.status !== "confirmed") {
-      throw new Error("Não foi possível salvar o pedido.")
-    }
-    status = loaded.order.status
+    if (loaded.order.status === "draft") status = "draft"
+    else if (loaded.order.status === "confirmed" || loaded.order.status === "ready") status = "confirmed"
+    else throw new Error("Não foi possível salvar o pedido.")
     confirmedOn = loaded.order.confirmed_at ? new Date(loaded.order.confirmed_at).toISOString() : null
     customerId = String(loaded.order.customer_id)
     existing = loaded.lines.map(existingLine)
@@ -264,7 +294,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
     customerId = String(data.id)
   }
 
-  await assertProducts(supabase, command.lines.map((line) => line.productId))
+  await assertProducts(supabase, command.lines, existing)
 
   const decision = draftOrder({
     customerId,
@@ -297,6 +327,68 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
     p_lines: persistedLines(decision.order.lines),
   })
 
+  if (error) throw new Error(error.message)
+  return json(data)
+}
+
+function shelfAvailability(value: string): ShelfAvailability | null {
+  if (value === "for_sale" || value === "made_to_order") return value
+  return null
+}
+
+async function takeFromShelf(supabase: SupabaseClient, orderId: number, lineId: number): Promise<Response> {
+  const loaded = await loadOrder(supabase, orderId)
+  const productIds = [...new Set(loaded.lines.map((line) => Number(line.product_id)))]
+  const { data: products, error: productError } = await supabase
+    .from("products")
+    .select("id, name, availability")
+    .in("id", productIds)
+  if (productError || !products) throw new Error("Não foi possível salvar o pedido.")
+
+  const { data: shelves, error: shelfError } = await supabase
+    .from("shelf_stock")
+    .select("product_id, quantity")
+    .in("product_id", productIds)
+  if (shelfError) throw new Error("Não foi possível salvar o pedido.")
+
+  const byProduct = new Map(products.map((row) => [Number(row.id), row]))
+  const lines: ShelfLine[] = loaded.lines.map((row) => {
+    const product = byProduct.get(Number(row.product_id))
+    const availability = shelfAvailability(String(product?.availability ?? ""))
+    if (!availability || !product) throw new Error("Escolha um produto da loja.")
+    return {
+      id: String(row.id),
+      productId: String(row.product_id),
+      productName: String(product.name),
+      unitPriceCents: asInt(row.unit_price_cents, "Informe o preço da linha."),
+      quantity: asInt(row.quantity, "Informe a quantidade da linha."),
+      availability,
+      takenFromShelf: row.taken_from_shelf,
+      sentToQueue: row.sent_to_queue,
+    }
+  })
+  const status = loaded.order.status === "draft"
+    ? "draft"
+    : loaded.order.status === "confirmed"
+    ? "confirmed"
+    : loaded.order.status === "ready"
+    ? "ready"
+    : "canceled"
+
+  const decision = takeLineFromShelf({
+    order: { status, lines },
+    lineId: String(lineId),
+    shelves: (shelves ?? []).map((row) => ({
+      productId: String(row.product_id),
+      quantity: Number(row.quantity),
+    })),
+  })
+  if (!decision.ok) throw new Error(decision.message)
+
+  const { data, error } = await supabase.rpc("take_order_item_from_shelf", {
+    p_order_id: orderId,
+    p_line_id: lineId,
+  })
   if (error) throw new Error(error.message)
   return json(data)
 }
@@ -415,7 +507,11 @@ async function writeQuote(supabase: SupabaseClient, command: QuoteCommand): Prom
   const missing = command.action === "accept-quote"
     ? "Não foi possível aceitar o orçamento."
     : "Não foi possível salvar o orçamento."
-  await assertProducts(supabase, command.lines.map((line) => line.productId))
+  await assertProducts(
+    supabase,
+    command.lines.map((line) => ({ id: null, productId: line.productId })),
+    [],
+  )
   const lines = command.lines.map((line) => ({
     productId: String(line.productId),
     quantity: line.quantity,
@@ -527,6 +623,8 @@ Deno.serve(async (req) => {
     switch (command.action) {
       case "confirm":
         return await confirm(supabase, command.orderId)
+      case "take_from_shelf":
+        return await takeFromShelf(supabase, command.orderId, command.lineId)
       case "reject-quote":
         return await rejectStoredQuote(supabase, command.quoteId)
       case "save-quote":
