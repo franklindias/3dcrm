@@ -1,0 +1,14 @@
+node_modules
+.next
+.vercel
+.supabase
+supabase/.temp
+supabase/.branches
+.env
+.env.*
+!.env.example
+dist
+coverage
+*.log
+.DS_Store
+.worktrees/
