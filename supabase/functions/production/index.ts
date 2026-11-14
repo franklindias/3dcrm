@@ -2,9 +2,13 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.1
 import { z } from "npm:zod@3.25.76"
 import {
   completeProduction,
+  completeReplenishment,
   enqueueProduction,
+  enqueueReplenishment,
   failProduction,
+  failReplenishment,
   startProduction,
+  startReplenishment,
   suggestFilamentGrams,
   suggestPackaging,
   type FilamentGrams,
@@ -12,6 +16,8 @@ import {
   type ProductionLine,
   type ProductionSku,
   type ProductionStock,
+  type Replenishment,
+  type ShelfAvailability,
 } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -25,6 +31,9 @@ const knownErrors = [
   "Escolha a impressora.",
   "Informe os gramas.",
   "A embalagem não cobre a quantidade.",
+  "Produto sob encomenda não tem prateleira.",
+  "Informe a quantidade da reposição.",
+  "Escolha um produto da loja.",
   "Não foi possível produzir.",
 ]
 
@@ -54,6 +63,26 @@ const requestBody = z.union([
     lineId: z.number().int().positive(),
     grams: z.array(gramsSchema).max(20),
   }),
+  z.object({
+    action: z.literal("replenish"),
+    productId: z.number().int().positive(),
+    quantity: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal("startReplenishment"),
+    replenishmentId: z.number().int().positive(),
+    printerId: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal("completeReplenishment"),
+    replenishmentId: z.number().int().positive(),
+    grams: z.array(gramsSchema).max(20),
+  }),
+  z.object({
+    action: z.literal("failReplenishment"),
+    replenishmentId: z.number().int().positive(),
+    grams: z.array(gramsSchema).max(20),
+  }),
 ])
 
 type LineRow = {
@@ -81,6 +110,16 @@ type PackagingRow = {
   sku_id: number | string
   quantity: number | string
   position: number | string
+}
+
+type ReplenishmentRow = {
+  id: number | string
+  product_id: number | string
+  quantity: number | string
+  production_status: "waiting" | "printing" | "ready"
+  printer_id: number | string | null
+  stock_posted: boolean
+  shelf_posted: boolean
 }
 
 function json(body: unknown, status = 200): Response {
@@ -316,6 +355,187 @@ async function closeLine(
   })
 }
 
+function toReplenishment(row: ReplenishmentRow): Replenishment {
+  return {
+    id: String(row.id),
+    productId: String(row.product_id),
+    availability: "for_sale",
+    quantity: asInt(row.quantity, "Informe a quantidade da reposição."),
+    status: row.production_status,
+    printerId: row.printer_id == null ? null : String(row.printer_id),
+    attempts: [],
+    stockPosted: row.stock_posted,
+    shelfPosted: row.shelf_posted,
+    customerId: null,
+    orderId: null,
+    unpaidAlert: false,
+  }
+}
+
+async function loadReplenishment(supabase: SupabaseClient, replenishmentId: number): Promise<ReplenishmentRow> {
+  const { data, error } = await supabase
+    .from("replenishments")
+    .select("id, product_id, quantity, production_status, printer_id, stock_posted, shelf_posted")
+    .eq("id", replenishmentId)
+    .maybeSingle()
+  if (error || !data) throw new Error("Não foi possível produzir.")
+  return data as ReplenishmentRow
+}
+
+async function loadAvailability(supabase: SupabaseClient, productId: number): Promise<ShelfAvailability> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("availability")
+    .eq("id", productId)
+    .maybeSingle()
+  if (error || !data) throw new Error("Escolha um produto da loja.")
+  if (data.availability !== "for_sale" && data.availability !== "made_to_order") {
+    throw new Error("Escolha um produto da loja.")
+  }
+  return data.availability
+}
+
+async function loadShelfQuantity(supabase: SupabaseClient, productId: number): Promise<number> {
+  const { data, error } = await supabase
+    .from("shelf_stock")
+    .select("quantity")
+    .eq("product_id", productId)
+    .maybeSingle()
+  if (error) throw new Error("Não foi possível produzir.")
+  if (!data) return 0
+  return asInt(data.quantity, "Não foi possível produzir.")
+}
+
+async function replenish(supabase: SupabaseClient, productId: number, quantity: number): Promise<Response> {
+  const availability = await loadAvailability(supabase, productId)
+  const decision = enqueueReplenishment({
+    id: "nova",
+    productId: String(productId),
+    availability,
+    quantity,
+  })
+  if (!decision.ok) throw new Error(decision.message)
+
+  const { data, error } = await supabase.rpc("enqueue_replenishment", {
+    p_product_id: productId,
+    p_quantity: quantity,
+  })
+  if (error) throw new Error(error.message)
+
+  const saved = data as { replenishmentId?: number; quantity?: number; status?: string } | null
+  return json({
+    replenishmentId: saved?.replenishmentId ?? null,
+    productId,
+    quantity: saved?.quantity ?? decision.replenishment.quantity,
+    status: saved?.status ?? "waiting",
+    customerId: null,
+    orderId: null,
+    unpaidAlert: false,
+  })
+}
+
+async function beginReplenishment(
+  supabase: SupabaseClient,
+  replenishmentId: number,
+  printerId: number,
+): Promise<Response> {
+  const row = await loadReplenishment(supabase, replenishmentId)
+  const decision = startReplenishment(toReplenishment(row), String(printerId))
+  if (!decision.ok) throw new Error(decision.message)
+
+  const { data, error } = await supabase.rpc("start_replenishment", {
+    p_id: replenishmentId,
+    p_printer_id: printerId,
+  })
+  if (error) throw new Error(error.message)
+
+  const saved = data as { status?: string; quantity?: number; productId?: number } | null
+  return json({
+    status: saved?.status ?? "printing",
+    replenishmentId,
+    productId: saved?.productId ?? asInt(row.product_id, "Não foi possível produzir."),
+    quantity: saved?.quantity ?? decision.replenishment.quantity,
+    customerId: null,
+    orderId: null,
+    unpaidAlert: false,
+  })
+}
+
+async function closeReplenishment(
+  supabase: SupabaseClient,
+  replenishmentId: number,
+  submitted: readonly FilamentGrams[],
+  outcome: "complete" | "fail",
+): Promise<Response> {
+  const row = await loadReplenishment(supabase, replenishmentId)
+  const item = toReplenishment(row)
+  const productId = asInt(row.product_id, "Não foi possível produzir.")
+  const recipe = await composition(supabase, productId)
+  const suggested = suggestFilamentGrams(recipe.filaments, item.quantity)
+  const grams = alignGrams(suggested, submitted)
+  if (!grams) throw new Error("Informe os gramas.")
+
+  const packaging = suggestPackaging(recipe.packaging, item.quantity)
+  const [stock, skus, shelfQuantity] = await Promise.all([
+    loadStock(supabase, suggested),
+    loadSkus(supabase, packaging),
+    loadShelfQuantity(supabase, productId),
+  ])
+
+  const decision = outcome === "complete"
+    ? completeReplenishment({ replenishment: item, grams, packaging, stock, skus, shelfQuantity })
+    : failReplenishment({ replenishment: item, grams, stock, skus, shelfQuantity })
+  if (!decision.ok) throw new Error(decision.message)
+  if (!decision.deducted) {
+    return json({
+      deducted: false,
+      warnings: [],
+      status: decision.replenishment.status,
+      replenishmentId,
+      productId,
+      quantity: decision.replenishment.quantity,
+      shelfQuantity: decision.shelfQuantity,
+      customerId: null,
+      orderId: null,
+      unpaidAlert: false,
+    })
+  }
+
+  const { data, error } = await supabase.rpc("post_replenishment", {
+    p_id: replenishmentId,
+    p_outcome: outcome,
+    p_grams: grams,
+    p_packaging: outcome === "complete"
+      ? packaging.map((pack) => ({
+        skuId: asInt(pack.skuId, "A embalagem não cobre a quantidade."),
+        quantity: pack.quantity,
+      }))
+      : [],
+  })
+  if (error) throw new Error(error.message)
+
+  const saved = data as {
+    deducted?: boolean
+    status?: string
+    quantity?: number
+    productId?: number
+    shelfQuantity?: number
+  } | null
+  const deducted = saved?.deducted === true
+  return json({
+    deducted,
+    warnings: deducted ? decision.warnings : [],
+    status: saved?.status ?? decision.replenishment.status,
+    replenishmentId,
+    productId: saved?.productId ?? productId,
+    quantity: saved?.quantity ?? decision.replenishment.quantity,
+    shelfQuantity: saved?.shelfQuantity ?? decision.shelfQuantity,
+    customerId: null,
+    orderId: null,
+    unpaidAlert: false,
+  })
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Não foi possível produzir." }, 405)
 
@@ -347,6 +567,14 @@ Deno.serve(async (req) => {
   try {
     if (parsed.data.action === "enqueue") return await enqueue(supabase, parsed.data.lineIds)
     if (parsed.data.action === "start") return await start(supabase, parsed.data.lineId, parsed.data.printerId)
+    if (parsed.data.action === "replenish") return await replenish(supabase, parsed.data.productId, parsed.data.quantity)
+    if (parsed.data.action === "startReplenishment") {
+      return await beginReplenishment(supabase, parsed.data.replenishmentId, parsed.data.printerId)
+    }
+    if (parsed.data.action === "completeReplenishment" || parsed.data.action === "failReplenishment") {
+      const outcome = parsed.data.action === "completeReplenishment" ? "complete" : "fail"
+      return await closeReplenishment(supabase, parsed.data.replenishmentId, parsed.data.grams, outcome)
+    }
     return await closeLine(supabase, parsed.data.lineId, parsed.data.grams, parsed.data.action)
   } catch (error) {
     const message = error instanceof Error ? error.message : ""

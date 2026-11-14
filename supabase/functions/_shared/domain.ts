@@ -1536,3 +1536,192 @@ export function failProduction(input: {
     deducted: true,
   }
 }
+
+const REPLENISHMENT_NO_SHELF = "Produto sob encomenda não tem prateleira."
+const REPLENISHMENT_QUANTITY = "Informe a quantidade da reposição."
+
+export type Replenishment = {
+  id: string
+  productId: string
+  availability: "for_sale"
+  quantity: number
+  status: ProductionStatus
+  printerId: string | null
+  attempts: ProductionAttempt[]
+  stockPosted: boolean
+  shelfPosted: boolean
+  customerId: null
+  orderId: null
+  unpaidAlert: false
+}
+
+export function enqueueReplenishment(input: {
+  id: string
+  productId: string
+  availability: ShelfAvailability
+  quantity: number
+}): { ok: true; replenishment: Replenishment } | { ok: false; message: string } {
+  const id = input.id.trim()
+  const productId = input.productId.trim()
+  if (!id || !productId) return { ok: false, message: "Escolha um produto da loja." }
+  if (input.availability !== "for_sale") return { ok: false, message: REPLENISHMENT_NO_SHELF }
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) {
+    return { ok: false, message: REPLENISHMENT_QUANTITY }
+  }
+
+  return {
+    ok: true,
+    replenishment: {
+      id,
+      productId,
+      availability: "for_sale",
+      quantity: input.quantity,
+      status: "waiting",
+      printerId: null,
+      attempts: [],
+      stockPosted: false,
+      shelfPosted: false,
+      customerId: null,
+      orderId: null,
+      unpaidAlert: false,
+    },
+  }
+}
+
+function copyReplenishment(item: Replenishment): Replenishment {
+  return {
+    ...item,
+    attempts: item.attempts.map((attempt) => ({
+      printerId: attempt.printerId,
+      grams: attempt.grams.map((gram) => ({ ...gram })),
+    })),
+  }
+}
+
+export function startReplenishment(
+  item: Replenishment,
+  printerId: string,
+): { ok: true; replenishment: Replenishment } | { ok: false; message: string } {
+  if (item.status !== "waiting") return { ok: false, message: NEED_WAITING }
+  const printer = printerId.trim()
+  if (!printer) return { ok: false, message: CHOOSE_PRINTER }
+
+  return {
+    ok: true,
+    replenishment: {
+      ...copyReplenishment(item),
+      status: "printing",
+      printerId: printer,
+    },
+  }
+}
+
+export type ReplenishmentClose =
+  | {
+    ok: true
+    replenishment: Replenishment
+    stock: ProductionStock[]
+    skus: ProductionSku[]
+    shelfQuantity: number
+    warnings: string[]
+    deducted: boolean
+  }
+  | { ok: false; message: string }
+
+export function completeReplenishment(input: {
+  replenishment: Replenishment
+  grams: readonly FilamentGrams[]
+  packaging: readonly PackagingNeed[]
+  stock: readonly ProductionStock[]
+  skus: readonly ProductionSku[]
+  shelfQuantity: number
+}): ReplenishmentClose {
+  if (!Number.isSafeInteger(input.shelfQuantity) || input.shelfQuantity < 0) {
+    return { ok: false, message: "Não foi possível produzir." }
+  }
+  if (input.replenishment.stockPosted || input.replenishment.shelfPosted || input.replenishment.status === "ready") {
+    return {
+      ok: true,
+      replenishment: copyReplenishment(input.replenishment),
+      stock: input.stock.map((item) => ({ ...item })),
+      skus: input.skus.map((item) => ({ ...item })),
+      shelfQuantity: input.shelfQuantity,
+      warnings: [],
+      deducted: false,
+    }
+  }
+  if (input.replenishment.status !== "printing") return { ok: false, message: NEED_PRINTING }
+
+  const grams = readGrams(input.grams)
+  if (!grams) return { ok: false, message: GRAMS_REQUIRED }
+
+  const packaged = takePackaging(input.skus, input.packaging)
+  if (!packaged.ok) return packaged
+
+  const taken = takeGrams(input.stock, grams)
+  const shelfQuantity = input.shelfQuantity + input.replenishment.quantity
+  if (!Number.isSafeInteger(shelfQuantity)) return { ok: false, message: "Não foi possível produzir." }
+
+  return {
+    ok: true,
+    replenishment: {
+      ...copyReplenishment(input.replenishment),
+      status: "ready",
+      stockPosted: true,
+      shelfPosted: true,
+    },
+    stock: taken.stock,
+    skus: packaged.skus,
+    shelfQuantity,
+    warnings: taken.warnings,
+    deducted: true,
+  }
+}
+
+export function failReplenishment(input: {
+  replenishment: Replenishment
+  grams: readonly FilamentGrams[]
+  stock: readonly ProductionStock[]
+  skus: readonly ProductionSku[]
+  shelfQuantity: number
+}): ReplenishmentClose {
+  if (!Number.isSafeInteger(input.shelfQuantity) || input.shelfQuantity < 0) {
+    return { ok: false, message: "Não foi possível produzir." }
+  }
+  if (input.replenishment.status !== "printing") {
+    return {
+      ok: true,
+      replenishment: copyReplenishment(input.replenishment),
+      stock: input.stock.map((item) => ({ ...item })),
+      skus: input.skus.map((item) => ({ ...item })),
+      shelfQuantity: input.shelfQuantity,
+      warnings: [],
+      deducted: false,
+    }
+  }
+
+  const printerId = input.replenishment.printerId?.trim() ?? ""
+  if (!printerId) return { ok: false, message: CHOOSE_PRINTER }
+
+  const grams = readGrams(input.grams)
+  if (!grams) return { ok: false, message: GRAMS_REQUIRED }
+
+  const taken = takeGrams(input.stock, grams)
+  const item = copyReplenishment(input.replenishment)
+  return {
+    ok: true,
+    replenishment: {
+      ...item,
+      status: "waiting",
+      printerId: null,
+      stockPosted: false,
+      shelfPosted: false,
+      attempts: [...item.attempts, { printerId, grams }],
+    },
+    stock: taken.stock,
+    skus: input.skus.map((sku) => ({ ...sku })),
+    shelfQuantity: input.shelfQuantity,
+    warnings: taken.warnings,
+    deducted: true,
+  }
+}

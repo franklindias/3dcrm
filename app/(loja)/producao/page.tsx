@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { QueueTable, SendForm } from "@/app/(loja)/producao/queue"
+import { QueueTable, ReplenishForm, SendForm } from "@/app/(loja)/producao/queue"
 import { readProduction } from "@/app/(loja)/producao/read"
 
 export const metadata: Metadata = {
@@ -8,6 +8,7 @@ export const metadata: Metadata = {
 
 const notices: Record<string, string> = {
   enviada: "Linhas enviadas",
+  reposicao: "Reposição enviada",
   comecada: "Produção começada",
   concluida: "Linha concluída",
   falha: "Falha registrada",
@@ -52,6 +53,7 @@ export default async function Page({
             </p>
           ))}
           <SendForm lines={production.pending} />
+          <ReplenishForm products={production.products} />
           <h2 className="mt-10 font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">Fila</h2>
           <QueueTable lines={production.queue} printers={production.printers} />
         </>
