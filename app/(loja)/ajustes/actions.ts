@@ -1,0 +1,117 @@
+"use server"
+
+import { revalidatePath } from "next/cache"
+import { redirect } from "next/navigation"
+import { acceptPrinter } from "@/supabase/functions/_shared/domain"
+import { createClient } from "@/lib/supabase/server"
+import { parseRate, parseReaisToCentavos, parseWholeNumber } from "./money"
+
+export type FieldState = { error: string; field: string } | { saved: true } | null
+
+export async function saveShopSettings(_state: FieldState, formData: FormData): Promise<FieldState> {
+  const shop = await requireShop()
+
+  const kwh = parseReaisToCentavos(readField(formData, "kwh"))
+  if (kwh === null) {
+    return { error: "Informe o valor do kWh em reais. Exemplo: 0,90.", field: "kwh" }
+  }
+
+  const failureRate = parseRate(readField(formData, "failure_rate"))
+  if (failureRate === null) {
+    return { error: "Informe a taxa de falha como fração. Exemplo: 0,10.", field: "failure_rate" }
+  }
+
+  const profitRate = parseRate(readField(formData, "profit_rate"))
+  if (profitRate === null) {
+    return { error: "Informe a taxa de lucro como fração. Exemplo: 0,50.", field: "profit_rate" }
+  }
+
+  const taxRate = parseRate(readField(formData, "tax_rate"))
+  if (taxRate === null) {
+    return { error: "Informe a carga tributária como fração. Exemplo: 0.", field: "tax_rate" }
+  }
+
+  const labor = parseReaisToCentavos(readField(formData, "labor"))
+  if (labor === null) {
+    return { error: "Informe o custo-hora em reais. Exemplo: 30,00.", field: "labor" }
+  }
+
+  const filamentPurchaseCount = parseWholeNumber(readField(formData, "filament_purchase_count"))
+  if (filamentPurchaseCount === null || filamentPurchaseCount < 1) {
+    return {
+      error: "Informe quantas compras entram na média. Pelo menos 1. O padrão é 3.",
+      field: "filament_purchase_count",
+    }
+  }
+
+  const { error } = await shop.supabase.from("shop_settings").upsert(
+    {
+      owner_id: shop.ownerId,
+      kwh_centavos: kwh,
+      failure_rate: failureRate,
+      profit_rate: profitRate,
+      tax_rate: taxRate,
+      labor_centavos_per_hour: labor,
+      filament_purchase_count: filamentPurchaseCount,
+    },
+    { onConflict: "owner_id" },
+  )
+
+  if (error) {
+    return { error: "Não foi possível gravar os parâmetros. Tente de novo.", field: "kwh" }
+  }
+
+  revalidatePath("/ajustes")
+  return { saved: true }
+}
+
+export async function savePrinter(_state: FieldState, formData: FormData): Promise<FieldState> {
+  const shop = await requireShop()
+
+  const purchasePriceCentavos = parseReaisToCentavos(readField(formData, "purchase_price"))
+  if (purchasePriceCentavos === null) {
+    return { error: "Informe o preço de compra em reais. Exemplo: 3.000,00.", field: "purchase_price" }
+  }
+
+  const usefulLifeHours = parseWholeNumber(readField(formData, "useful_life_hours"))
+  if (usefulLifeHours === null) {
+    return { error: "Informe a vida útil em horas inteiras. Exemplo: 5.000.", field: "useful_life_hours" }
+  }
+
+  const watts = parseWholeNumber(readField(formData, "watts"))
+  if (watts === null) {
+    return { error: "Informe a potência em watts. Exemplo: 120.", field: "watts" }
+  }
+
+  const decision = acceptPrinter({ purchasePriceCentavos, usefulLifeHours, watts })
+  if (!decision.accepted) {
+    return { error: decision.message, field: "useful_life_hours" }
+  }
+
+  const { error } = await shop.supabase.from("printers").insert({
+    owner_id: shop.ownerId,
+    purchase_price_centavos: purchasePriceCentavos,
+    useful_life_hours: usefulLifeHours,
+    watts,
+  })
+
+  if (error) {
+    return { error: "Não foi possível gravar a impressora. Tente de novo.", field: "purchase_price" }
+  }
+
+  revalidatePath("/ajustes")
+  return { saved: true }
+}
+
+async function requireShop() {
+  const supabase = await createClient()
+  const { data } = await supabase.auth.getClaims()
+  const ownerId = data?.claims.sub
+  if (typeof ownerId !== "string" || ownerId.length === 0) redirect("/entrar")
+  return { supabase, ownerId }
+}
+
+function readField(formData: FormData, name: string): string {
+  const value = formData.get(name)
+  return typeof value === "string" ? value : ""
+}
