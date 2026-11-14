@@ -33,7 +33,7 @@ export default async function Page({
   return (
     <article className="enter">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+        <h1 className="text-xl font-medium leading-snug text-balance text-ink">
           {section.label}
         </h1>
         <Link href="/produtos/novo" className="btn-primary inline-flex h-11 items-center px-4 text-sm">

@@ -39,7 +39,7 @@ export default async function Page() {
 
   return (
     <article className="enter">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Insumo</h1>
+      <h1 className="text-xl font-medium leading-snug text-ink">Insumo</h1>
       {error ? (
         <p className="mt-4 text-sm text-muted" role="alert">
           Não foi possível ler o insumo. Atualize a página.

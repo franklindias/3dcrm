@@ -42,7 +42,7 @@ export function Sidebar({
   return (
     <aside
       className={[
-        "drawer z-30 w-[232px] shrink-0 flex-col border-r border-line bg-canvas overscroll-contain",
+        "drawer z-30 w-[232px] shrink-0 flex-col border-r border-line bg-canvas font-sans overscroll-contain",
         "fixed bottom-0 left-0 top-[52px]",
         open ? "flex translate-x-0" : "max-[719px]:hidden min-[720px]:flex",
         "min-[720px]:static min-[720px]:h-dvh min-[720px]:translate-x-0",
@@ -65,10 +65,8 @@ export function Sidebar({
                   aria-current={active ? "page" : undefined}
                   onClick={onNavigate}
                   className={[
-                    "relative flex min-h-11 items-center gap-3 px-4 text-sm hover:text-ink",
-                    active
-                      ? "text-ink before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-ink"
-                      : "text-muted",
+                    "mx-2 flex min-h-11 items-center gap-3 rounded-[6px] px-2 text-sm hover:text-ink",
+                    active ? "bg-surface text-ink" : "text-muted",
                   ].join(" ")}
                 >
                   <Icon size={20} weight="bold" aria-hidden="true" />

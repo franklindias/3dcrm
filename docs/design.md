@@ -1,12 +1,12 @@
 # Interface
 
-A casca é um painel de operação: sidebar, header e uma área de trabalho. A lei visual é a skill `minimalist-ui` (tipo, cor, borda, botão, ícone). Este arquivo fixa o que a skill, escrita para página editorial, não decide sozinha.
+A casca é um painel de operação: sidebar, header e uma área de trabalho. A lei visual é a skill `minimalist-ui` (cor, borda, botão, ícone). O tipo do painel, da entrada e do estado vazio está neste arquivo: IBM Plex Sans e IBM Plex Mono, sem serifa. Este arquivo fixa o que a skill, escrita para página editorial, não decide sozinha.
 
-Ao construir ou alterar UI, carregue `minimalist-ui` e siga este arquivo quando os dois divergirem em densidade, movimento ou layout de aplicação.
+Ao construir ou alterar UI, carregue `minimalist-ui` e siga este arquivo quando os dois divergirem em tipo, densidade, movimento ou layout de aplicação.
 
 ## Caráter
 
-Livro-caixa de oficina. Fundo osso, título em serif, números em tabular figures, uma linha de 1 px separando as coisas. O painel inicial é o único lugar com grelha assimétrica. O resto são listas e formulários.
+Painel de operação. Fundo osso, título em IBM Plex Sans, números em IBM Plex Mono com algarismos tabulares, uma linha de 1 px separando as coisas. O painel inicial é o único lugar com grelha assimétrica. O resto são listas e formulários.
 
 ## Tokens
 
@@ -27,7 +27,7 @@ Herdados da skill, sem segunda paleta:
 
 ## Tema
 
-Dois temas, os mesmos papéis. A referência de painel é o app da Linear depois do refresh de 2025: a sidebar fica um tom mais escura que a área de trabalho, o header é baixo e previsível, e o cinza é quente em vez de azulado. A outra referência é o painel da Vercel: fio de 1 px, Geist, sem cartão flutuando. O índigo da Linear fica de fora. O botão continua tinta sobre superfície.
+Dois temas, os mesmos papéis. A referência de painel é o app da Linear depois do refresh de 2025: a sidebar fica um tom mais escura que a área de trabalho, o header é baixo e previsível, e o cinza é quente em vez de azulado. A outra referência é o painel da Vercel: fio de 1 px, sem cartão flutuando. O índigo da Linear fica de fora. O tipo é IBM Plex Sans, não Geist. O botão continua tinta sobre superfície.
 
 A primeira visita segue `prefers-color-scheme`. O header alterna claro e escuro e grava a escolha neste navegador. A classe entra no `html` antes da pintura, para a tela não piscar.
 
@@ -43,11 +43,12 @@ A primeira visita segue `prefers-color-scheme`. O header alterna claro e escuro 
 
 Os pastéis de estado continuam claros nos dois temas, com o texto escuro da tabela de cima, para o contraste valer em cima do chip.
 
-Tipo, via `next/font`:
+Tipo, via `next/font`. A skill pede serifa no título e Geist na interface; neste painel isso não vale.
 
-- Título de página: Newsreader, tracking −0,03 em, line-height 1,1
-- Interface, tabelas, botões: Geist Sans
-- Dinheiro, gramas, atalhos: Geist Mono com `tabular-nums`
+- Título de página: IBM Plex Sans, cerca de 20 px, peso médio
+- Menu, tabelas e botões: IBM Plex Sans
+- Dinheiro, gramas e quantidades: IBM Plex Mono com `tabular-nums`
+- Não há serifa no painel, na entrada nem no estado vazio
 
 Ícones: Phosphor, peso bold, um único tamanho (20 px na sidebar, 16 px em botão). Sem Lucide, Feather ou Heroicons.
 
@@ -70,11 +71,12 @@ Tipo, via `next/font`:
 +------------------+--------------------------------------+
 ```
 
-- Sidebar de 232 px, canvas, fio à direita. Item ativo: tinta, sem pílula e sem fundo colorido. Um traço de 2 px à esquerda do item ativo.
-- Header de 52 px, superfície, fio embaixo. À esquerda o nome da página em Geist. À direita, o controle de tema e o nome de quem entrou. O controle usa Phosphor bold e o nome acessível "Usar tema escuro" ou "Usar tema claro".
-- O título editorial em Newsreader fica no conteúdo, não repetido no header.
+- Sidebar de 232 px, canvas, um tom mais quieta que a superfície da área de trabalho, fio à direita. Item ativo: a mesma superfície da área de trabalho, raio 6 px, sem pílula. A superfície marca a seção.
+- Header de 52 px, superfície, fio embaixo. À esquerda o nome da página em IBM Plex Sans. À direita, o controle de tema e o nome de quem entrou. O controle usa Phosphor bold e o nome acessível "Usar tema escuro" ou "Usar tema claro".
+- O título da página fica no conteúdo, em IBM Plex Sans, cerca de 20 px e peso médio. O header não repete esse título em outra família.
 - Padding do conteúdo: 32 px no desktop, 16 px abaixo de 720 px.
 - Abaixo de 720 px a sidebar sai da tela e abre pelo header. O chão de fábrica usa o celular.
+- A tela de entrar usa a mesma IBM Plex Sans e o mesmo título de página. Não há serifa.
 
 A sidebar inteira fica visível para o único usuário.
 
@@ -84,7 +86,7 @@ A sidebar inteira fica visível para o único usuário.
 
 **Listas** (produtos, pedidos, clientes, filamentos, gastos). Tabela de largura cheia, fio entre as linhas, sem cartão por linha. Cabeçalho em texto secundário. Dinheiro alinhado à direita em mono.
 
-**Produto.** Formulário numa coluna de no máximo 720 px. A memória de cálculo fica ao lado no desktop e abaixo no celular, em superfície branca com fio. O preço sugerido é o maior número da página, em Newsreader. Os arquivos ficam nessa mesma ficha.
+**Produto.** Formulário numa coluna de no máximo 720 px. A memória de cálculo fica ao lado no desktop e abaixo no celular, em superfície branca com fio. O preço sugerido é dinheiro, em IBM Plex Mono com algarismos tabulares. Os arquivos ficam nessa mesma ficha.
 
 **Redes.** Composer numa coluna; métricas no mesmo vocabulário do painel. Conta desconectada mostra o que falta conectar, com um botão "Conectar Instagram" (ou TikTok, Meta Ads, TikTok Ads).
 

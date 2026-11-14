@@ -21,7 +21,7 @@ export default async function Page() {
       <Link href="/orcamentos" className="text-sm text-ink underline decoration-line underline-offset-4">
         Voltar aos orçamentos
       </Link>
-      <h1 className="mt-4 font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="mt-4 text-xl font-medium leading-snug text-balance text-ink">
         Novo orçamento
       </h1>
       {error ? (

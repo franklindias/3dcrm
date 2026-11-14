@@ -53,7 +53,7 @@ export default async function Page({
 
   return (
     <article className="enter">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Gastos</h1>
+      <h1 className="text-xl font-medium leading-snug text-ink">Gastos</h1>
       {ok === "lancado" ? (
         <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
           Gasto lançado

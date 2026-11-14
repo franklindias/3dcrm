@@ -16,7 +16,7 @@ export async function ProductEditor({
   if (read.error) {
     return (
       <article className="enter max-w-[720px]">
-        <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Produto</h1>
+        <h1 className="text-xl font-medium leading-snug text-ink">Produto</h1>
         <p role="alert" className="mt-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
           {read.error}
         </p>
@@ -32,7 +32,7 @@ export async function ProductEditor({
       <Link href={draft.backHref} className="text-sm text-ink underline decoration-line underline-offset-4">
         Voltar aos produtos
       </Link>
-      <h1 className="mt-4 font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="mt-4 text-xl font-medium leading-snug text-balance text-ink">
         {draft.title}
       </h1>
       {notice ? (

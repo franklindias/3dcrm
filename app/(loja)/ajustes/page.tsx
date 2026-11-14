@@ -60,7 +60,7 @@ export default async function Page() {
 
   return (
     <article className="enter max-w-[720px]">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
         {section?.label ?? "Ajustes"}
       </h1>
       <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">
@@ -72,7 +72,7 @@ export default async function Page() {
         </p>
       ) : (
         <>
-          <h2 className="mt-10 font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">
+          <h2 className="mt-10 text-base font-medium leading-snug text-ink">
             Parâmetros
           </h2>
           <SettingsForm
@@ -89,7 +89,7 @@ export default async function Page() {
                 : emptySettings
             }
           />
-          <h2 className="mt-10 font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">
+          <h2 className="mt-10 text-base font-medium leading-snug text-ink">
             Impressoras
           </h2>
           {machines.length === 0 ? (

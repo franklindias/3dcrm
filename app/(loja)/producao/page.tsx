@@ -28,7 +28,7 @@ export default async function Page({
 
   return (
     <article className="enter">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
         Produção
       </h1>
       {notice ? (
@@ -54,7 +54,7 @@ export default async function Page({
           ))}
           <SendForm lines={production.pending} />
           <ReplenishForm products={production.products} />
-          <h2 className="mt-10 font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">Fila</h2>
+          <h2 className="mt-10 text-base font-medium leading-snug text-ink">Fila</h2>
           <QueueTable lines={production.queue} printers={production.printers} />
         </>
       )}

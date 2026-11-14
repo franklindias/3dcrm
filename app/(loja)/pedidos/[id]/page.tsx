@@ -66,7 +66,7 @@ export default async function Page({ params, searchParams }: PageProps) {
   if (read.error || products.error || files.error) {
     return (
       <article className="enter max-w-[720px]">
-        <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Pedido</h1>
+        <h1 className="text-xl font-medium leading-snug text-ink">Pedido</h1>
         <p role="alert" className="mt-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
           {read.error ?? products.error ?? files.error}
         </p>
@@ -91,7 +91,7 @@ export default async function Page({ params, searchParams }: PageProps) {
       <Link href="/pedidos" className="text-sm text-ink underline decoration-line underline-offset-4">
         Voltar aos pedidos
       </Link>
-      <h1 className="mt-4 font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="mt-4 text-xl font-medium leading-snug text-balance text-ink">
         Pedido de {order.customerName}
       </h1>
       <p className="mt-3 text-sm text-muted">{statusLabel[order.status]}</p>

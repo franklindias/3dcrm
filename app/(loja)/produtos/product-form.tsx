@@ -425,7 +425,7 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
       <aside aria-label="Memória de cálculo" aria-live="polite" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
           <h2 className="text-sm text-muted">Preço sugerido</h2>
           {suggested ? (
-            <p className="mt-2 font-serif text-[3rem] leading-[1.1] tracking-[-0.03em] text-ink min-[1280px]:text-[4.5rem]">
+            <p className="mt-2 font-mono text-3xl tabular-nums leading-none text-ink">
               {suggested}
             </p>
           ) : (

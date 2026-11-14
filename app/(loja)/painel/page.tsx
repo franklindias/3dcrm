@@ -49,7 +49,7 @@ export default async function Page({
 
   return (
     <article className="enter">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
+      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
         {section.label}
       </h1>
       {unpaid.error ? (
@@ -114,7 +114,7 @@ export default async function Page({
             </section>
           ))}
           <section aria-labelledby="painel-fila" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-7">
-            <h2 id="painel-fila" className="font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">
+            <h2 id="painel-fila" className="text-base font-medium leading-snug text-ink">
               Fila de hoje
             </h2>
             {panel.queueError ? (
@@ -139,7 +139,7 @@ export default async function Page({
             )}
           </section>
           <section aria-labelledby="painel-aniversarios" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-5">
-            <h2 id="painel-aniversarios" className="font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">
+            <h2 id="painel-aniversarios" className="text-base font-medium leading-snug text-ink">
               Aniversariantes
             </h2>
             {panel.birthdays.length === 0 ? (
@@ -158,7 +158,7 @@ export default async function Page({
             )}
           </section>
           <section aria-labelledby="painel-minimos" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-12">
-            <h2 id="painel-minimos" className="font-serif text-[1.5rem] leading-[1.1] tracking-[-0.03em] text-ink">
+            <h2 id="painel-minimos" className="text-base font-medium leading-snug text-ink">
               Abaixo do mínimo
             </h2>
             {panel.shortages.length === 0 ? (
