@@ -4,9 +4,13 @@
 
 **Blocked by:** 19 Publicar nas redes
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Os números mostrados são os já guardados
-- [ ] Abrir a tela não chama a Zernio
-- [ ] Sem conta, a tela diz o que falta conectar
-- [ ] Não há ação de criar, pausar ou impulsionar campanha
+- [x] Os números mostrados são os já guardados
+- [x] Abrir a tela não chama a Zernio
+- [x] Sem conta, a tela diz o que falta conectar
+- [x] Não há ação de criar, pausar ou impulsionar campanha
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `010d7fe`. A migration `20261114051615_metric_snapshots.sql` e a função `zernio` já estão no projeto hospedado. O webhook recusa a chamada enquanto `ZERNIO_WEBHOOK_SECRET` não existir nos secrets. A abertura da tela não depende desse secret.
