@@ -4,10 +4,14 @@
 
 **Blocked by:** 01 Casca autenticada
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Nome e telefone são obrigatórios
-- [ ] Aniversário, dia e mês, é opcional
-- [ ] Não há como gravar uma venda só com um nome solto, sem o cadastro
-- [ ] Arquivar tira o cliente da escolha de uma venda nova
-- [ ] O registro arquivado continua podendo ser aberto
+- [x] Nome e telefone são obrigatórios
+- [x] Aniversário, dia e mês, é opcional
+- [x] Não há como gravar uma venda só com um nome solto, sem o cadastro
+- [x] Arquivar tira o cliente da escolha de uma venda nova
+- [x] O registro arquivado continua podendo ser aberto
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `0f794bb`. A migration `20261114043942_customers.sql` já está no projeto hospedado.

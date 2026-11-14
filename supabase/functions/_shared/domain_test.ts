@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert@1"
 
-import { adjustFilament, recordFilamentPurchase } from "./domain.ts"
+import { acceptPrinter, adjustFilament, recordFilamentPurchase } from "./domain.ts"
 
 Deno.test("1 kg a R$ 80 e 0,5 kg a R$ 50 dão R$ 86,67 por quilo", () => {
   const primeira = recordFilamentPurchase(
@@ -205,4 +205,20 @@ Deno.test("a compra aparece em gastos pelo valor pago", () => {
 
   assertEquals(primeira.expense, { occurredOn: "2026-11-01", amountCents: 8000 })
   assertEquals(segunda.expense, { occurredOn: "2026-11-14", amountCents: 5000 })
+})
+
+Deno.test("vida útil de zero horas não é aceita", () => {
+  const decision = acceptPrinter({
+    purchasePriceCentavos: 300_000,
+    usefulLifeHours: 0,
+    watts: 120,
+  })
+
+  if (decision.accepted !== false) {
+    throw new Error("a vida útil zero foi aceita")
+  }
+
+  if (decision.message !== "A vida útil precisa ser maior que zero. Informe as horas da máquina.") {
+    throw new Error(`mensagem inesperada: ${decision.message}`)
+  }
 })
