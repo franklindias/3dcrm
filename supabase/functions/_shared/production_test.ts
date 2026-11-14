@@ -2,10 +2,14 @@ import { assertEquals } from "jsr:@std/assert@1"
 
 import {
   completeProduction,
+  completeReplenishment,
   confirmOrder,
   draftOrder,
   enqueueProduction,
+  enqueueReplenishment,
   failProduction,
+  failReplenishment,
+  startReplenishment,
   orderReady,
   startProduction,
   suggestFilamentGrams,
@@ -238,6 +242,202 @@ Deno.test("saldo curto avisa e a baixa de filamento acontece mesmo assim", () =>
   assertEquals(failed.stock, [{ type: "PLA", color: "branco", grams: -54 }])
   assertEquals(failed.skus, [{ id: "saco", quantity: 5 }])
   assertEquals(failed.warnings, [
+    "O saldo de PLA branco não cobre 84 g. A baixa acontece mesmo assim.",
+  ])
+})
+
+Deno.test("reposição entra na fila sem cliente, sem pedido e sem alerta de pagamento", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 3,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+
+  assertEquals(sent.replenishment.status, "waiting")
+  assertEquals(sent.replenishment.quantity, 3)
+  assertEquals(sent.replenishment.productId, "suporte")
+  assertEquals(sent.replenishment.customerId, null)
+  assertEquals(sent.replenishment.orderId, null)
+  assertEquals(sent.replenishment.unpaidAlert, false)
+  assertEquals(sent.replenishment.printerId, null)
+  assertEquals(sent.replenishment.attempts, [])
+  assertEquals(sent.replenishment.stockPosted, false)
+  assertEquals(sent.replenishment.shelfPosted, false)
+})
+
+Deno.test("produto sob encomenda não entra na reposição", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-2",
+    productId: "busto",
+    availability: "made_to_order",
+    quantity: 1,
+  })
+  if (sent.ok) throw new Error("sob encomenda entrou na fila")
+  assertEquals(sent.message, "Produto sob encomenda não tem prateleira.")
+})
+
+Deno.test("começar a reposição registra a impressora e mantém a quantidade", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 3,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+
+  const started = startReplenishment(sent.replenishment, "impressora-4")
+  if (!started.ok) throw new Error(started.message)
+
+  assertEquals(started.replenishment.status, "printing")
+  assertEquals(started.replenishment.printerId, "impressora-4")
+  assertEquals(started.replenishment.quantity, 3)
+  assertEquals(started.replenishment.customerId, null)
+  assertEquals(started.replenishment.orderId, null)
+  assertEquals(started.replenishment.unpaidAlert, false)
+})
+
+Deno.test("reposição pronta baixa filamento e embalagem uma vez e soma a prateleira", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 2,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  const started = startReplenishment(sent.replenishment, "impressora-4")
+  if (!started.ok) throw new Error(started.message)
+
+  const done = completeReplenishment({
+    replenishment: started.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 80 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [{ id: "saco", quantity: 10 }],
+    shelfQuantity: 4,
+  })
+  if (!done.ok) throw new Error(done.message)
+
+  assertEquals(done.deducted, true)
+  assertEquals(done.replenishment.status, "ready")
+  assertEquals(done.replenishment.quantity, 2)
+  assertEquals(done.replenishment.customerId, null)
+  assertEquals(done.replenishment.unpaidAlert, false)
+  assertEquals(done.stock, [{ type: "PLA", color: "branco", grams: 120 }])
+  assertEquals(done.skus, [{ id: "saco", quantity: 8 }])
+  assertEquals(done.shelfQuantity, 6)
+  assertEquals(done.warnings, [])
+
+  const again = completeReplenishment({
+    replenishment: done.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 80 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: done.stock,
+    skus: done.skus,
+    shelfQuantity: done.shelfQuantity,
+  })
+  if (!again.ok) throw new Error(again.message)
+  assertEquals(again.deducted, false)
+  assertEquals(again.stock, [{ type: "PLA", color: "branco", grams: 120 }])
+  assertEquals(again.skus, [{ id: "saco", quantity: 8 }])
+  assertEquals(again.shelfQuantity, 6)
+  assertEquals(again.replenishment.status, "ready")
+})
+
+Deno.test("falha da reposição baixa só o filamento, guarda a tentativa e não soma a prateleira", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 2,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  const started = startReplenishment(sent.replenishment, "impressora-4")
+  if (!started.ok) throw new Error(started.message)
+
+  const failed = failReplenishment({
+    replenishment: started.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [{ id: "saco", quantity: 10 }],
+    shelfQuantity: 4,
+  })
+  if (!failed.ok) throw new Error(failed.message)
+
+  assertEquals(failed.deducted, true)
+  assertEquals(failed.replenishment.status, "waiting")
+  assertEquals(failed.replenishment.printerId, null)
+  assertEquals(failed.replenishment.stockPosted, false)
+  assertEquals(failed.replenishment.shelfPosted, false)
+  assertEquals(failed.replenishment.quantity, 2)
+  assertEquals(failed.stock, [{ type: "PLA", color: "branco", grams: 116 }])
+  assertEquals(failed.skus, [{ id: "saco", quantity: 10 }])
+  assertEquals(failed.shelfQuantity, 4)
+  assertEquals(failed.replenishment.attempts, [
+    { printerId: "impressora-4", grams: [{ type: "PLA", color: "branco", grams: 84 }] },
+  ])
+
+  const again = failReplenishment({
+    replenishment: failed.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    stock: failed.stock,
+    skus: failed.skus,
+    shelfQuantity: failed.shelfQuantity,
+  })
+  if (!again.ok) throw new Error(again.message)
+  assertEquals(again.deducted, false)
+  assertEquals(again.stock, [{ type: "PLA", color: "branco", grams: 116 }])
+  assertEquals(again.skus, [{ id: "saco", quantity: 10 }])
+  assertEquals(again.shelfQuantity, 4)
+  assertEquals(again.replenishment.attempts.length, 1)
+  assertEquals(again.replenishment.status, "waiting")
+
+  const restarted = startReplenishment(failed.replenishment, "impressora-4")
+  if (!restarted.ok) throw new Error(restarted.message)
+  const done = completeReplenishment({
+    replenishment: restarted.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 80 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: failed.stock,
+    skus: failed.skus,
+    shelfQuantity: failed.shelfQuantity,
+  })
+  if (!done.ok) throw new Error(done.message)
+  assertEquals(done.deducted, true)
+  assertEquals(done.stock, [{ type: "PLA", color: "branco", grams: 36 }])
+  assertEquals(done.skus, [{ id: "saco", quantity: 8 }])
+  assertEquals(done.shelfQuantity, 6)
+  assertEquals(done.replenishment.status, "ready")
+  assertEquals(done.replenishment.attempts.length, 1)
+})
+
+Deno.test("reposição com saldo curto avisa, baixa o filamento e soma a prateleira", () => {
+  const sent = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 2,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  const started = startReplenishment(sent.replenishment, "impressora-4")
+  if (!started.ok) throw new Error(started.message)
+
+  const done = completeReplenishment({
+    replenishment: started.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: [{ type: "PLA", color: "branco", grams: 30 }],
+    skus: [{ id: "saco", quantity: 5 }],
+    shelfQuantity: 4,
+  })
+  if (!done.ok) throw new Error(done.message)
+
+  assertEquals(done.deducted, true)
+  assertEquals(done.stock, [{ type: "PLA", color: "branco", grams: -54 }])
+  assertEquals(done.skus, [{ id: "saco", quantity: 3 }])
+  assertEquals(done.shelfQuantity, 6)
+  assertEquals(done.warnings, [
     "O saldo de PLA branco não cobre 84 g. A baixa acontece mesmo assim.",
   ])
 })

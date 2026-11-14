@@ -6,10 +6,11 @@ import {
   completeLine,
   failLine,
   sendLinesToQueue,
+  sendReplenishment,
   startLine,
   type ProductionFormState,
 } from "@/app/(loja)/producao/actions"
-import type { PendingLine, PrinterOption, QueueLine } from "@/app/(loja)/producao/read"
+import type { PendingLine, PrinterOption, QueueLine, ShelfProduct } from "@/app/(loja)/producao/read"
 
 const statusLabel = {
   waiting: "Aguardando",
@@ -68,16 +69,72 @@ export function SendForm({ lines }: { lines: PendingLine[] }) {
   )
 }
 
+export function ReplenishForm({ products }: { products: ShelfProduct[] }) {
+  const [state, action, pending] = useActionState<ProductionFormState, FormData>(sendReplenishment, null)
+
+  return (
+    <form action={action} className="mt-10 max-w-[720px]">
+      <fieldset className="flex flex-col gap-3" disabled={products.length === 0}>
+        <legend className="text-base text-ink">Reposição</legend>
+        <p className="text-sm text-muted">Manda produzir para a prateleira, sem cliente e sem pedido.</p>
+        {products.length === 0 ? (
+          <p className="text-sm text-muted">Nenhum produto à venda. Cadastre a peça para repor a prateleira.</p>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="reposicao-produto" className="text-sm text-ink">
+                Produto
+              </label>
+              <select id="reposicao-produto" name="product_id" className="field" defaultValue="" required>
+                <option value="">Escolha</option>
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="reposicao-quantidade" className="text-sm text-ink">
+                Quantidade
+              </label>
+              <input
+                id="reposicao-quantidade"
+                name="quantity"
+                inputMode="numeric"
+                required
+                defaultValue="1"
+                className="field font-mono"
+              />
+            </div>
+          </>
+        )}
+      </fieldset>
+      <div className="mt-4 flex flex-col gap-3">
+        <FormError error={state?.error} />
+        <button
+          type="submit"
+          className="btn-primary inline-flex h-11 items-center justify-center self-start px-4 text-sm disabled:opacity-60"
+          disabled={pending || products.length === 0}
+        >
+          {pending ? "Enviando…" : "Enviar reposição"}
+        </button>
+      </div>
+    </form>
+  )
+}
+
 function StartForm({ line, printers }: { line: QueueLine; printers: PrinterOption[] }) {
   const [state, action, pending] = useActionState<ProductionFormState, FormData>(startLine, null)
   return (
     <form action={action} className="flex flex-col gap-3">
+      <input type="hidden" name="kind" value={line.kind} />
       <input type="hidden" name="line_id" value={line.id} />
       <div className="flex flex-col gap-2">
-        <label htmlFor={`impressora-${line.id}`} className="text-sm text-ink">
+        <label htmlFor={`impressora-${line.kind}-${line.id}`} className="text-sm text-ink">
           Impressora
         </label>
-        <select id={`impressora-${line.id}`} name="printer_id" className="field" defaultValue="">
+        <select id={`impressora-${line.kind}-${line.id}`} name="printer_id" className="field" defaultValue="">
           <option value="">Escolha</option>
           {printers.map((printer) => (
             <option key={printer.id} value={printer.id}>
@@ -106,13 +163,13 @@ function GramFields({ line, prefix, showPackaging }: { line: QueueLine; prefix: 
     <div className="flex flex-col gap-3">
       {line.grams.map((item, index) => (
         <div key={`${item.type}-${item.color}-${index}`} className="flex flex-col gap-2">
-          <label htmlFor={`${prefix}-${line.id}-${index}`} className="text-sm text-ink">
+          <label htmlFor={`${prefix}-${line.kind}-${line.id}-${index}`} className="text-sm text-ink">
             Gramas de {item.type} {item.color}
           </label>
           <input type="hidden" name="filament_type" value={item.type} />
           <input type="hidden" name="filament_color" value={item.color} />
           <input
-            id={`${prefix}-${line.id}-${index}`}
+            id={`${prefix}-${line.kind}-${line.id}-${index}`}
             name="filament_grams"
             inputMode="numeric"
             defaultValue={String(item.grams)}
@@ -136,6 +193,7 @@ function CloseForms({ line }: { line: QueueLine }) {
   return (
     <div className="grid gap-6 min-[720px]:grid-cols-2">
       <form action={completeAction} className="flex flex-col gap-3">
+        <input type="hidden" name="kind" value={line.kind} />
         <input type="hidden" name="line_id" value={line.id} />
         <p className="text-sm text-ink">Concluir</p>
         <GramFields line={line} prefix="concluir" showPackaging />
@@ -149,6 +207,7 @@ function CloseForms({ line }: { line: QueueLine }) {
         </button>
       </form>
       <form action={failAction} className="flex flex-col gap-3">
+        <input type="hidden" name="kind" value={line.kind} />
         <input type="hidden" name="line_id" value={line.id} />
         <p className="text-sm text-ink">Falha</p>
         <GramFields line={line} prefix="falha" showPackaging={false} />
@@ -194,7 +253,7 @@ export function QueueTable({ lines, printers }: { lines: QueueLine[]; printers: 
   if (lines.length === 0) {
     return (
       <p className="mt-8 max-w-xl text-base leading-relaxed text-muted">
-        A fila está vazia. Envie uma linha para imprimir.
+        A fila está vazia. Envie uma linha para imprimir ou uma reposição para a prateleira.
       </p>
     )
   }
@@ -214,15 +273,19 @@ export function QueueTable({ lines, printers }: { lines: QueueLine[]; printers: 
         </thead>
         <tbody>
           {lines.map((line) => (
-            <Fragment key={line.id}>
-              <tr>
+            <Fragment key={`${line.kind}-${line.id}`}>
+              <tr data-kind={line.kind}>
                 <td className="border-b border-line py-3 text-ink">
-                  {line.orderId}
-                  <span className="mt-1 block text-muted">{line.customerName}</span>
+                  {line.kind === "replenishment" ? "Reposição" : line.orderId}
+                  {line.customerName ? (
+                    <span className="mt-1 block text-muted">{line.customerName}</span>
+                  ) : null}
                 </td>
                 <td className="border-b border-line py-3 text-ink">{line.productName}</td>
                 <td className="border-b border-line py-3 text-right font-mono text-ink">{line.quantity}</td>
-                <td className="border-b border-line py-3 text-right font-mono text-ink">{formatCents(line.unitPriceCents)}</td>
+                <td className="border-b border-line py-3 text-right font-mono text-ink">
+                  {line.unitPriceCents == null ? "—" : formatCents(line.unitPriceCents)}
+                </td>
                 <td className="border-b border-line py-3">
                   <span className={`inline-flex rounded-[6px] px-2 py-1 ${statusClass[line.status]}`}>
                     {statusLabel[line.status]}

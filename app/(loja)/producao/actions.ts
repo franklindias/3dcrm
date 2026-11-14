@@ -58,6 +58,27 @@ function refreshShop(orderIds: number[]) {
   for (const orderId of orderIds) revalidatePath(`/pedidos/${orderId}`)
 }
 
+function refreshReplenishment(productId: number | null) {
+  revalidatePath("/producao")
+  revalidatePath("/estoque/filamento")
+  revalidatePath("/estoque/insumo")
+  revalidatePath("/produtos")
+  if (productId != null) revalidatePath(`/produtos/${productId}`)
+}
+
+function productIdOf(data: { productId?: unknown } | null): number | null {
+  const productId = typeof data?.productId === "number" ? data.productId : Number(data?.productId)
+  return Number.isInteger(productId) && productId > 0 ? productId : null
+}
+
+function parseQuantity(raw: string): number | null {
+  const cleaned = raw.trim().replace(/\s/g, "").replace(/\./g, "")
+  if (!/^[1-9]\d*$/.test(cleaned)) return null
+  const value = Number(cleaned)
+  if (!Number.isSafeInteger(value) || value < 1) return null
+  return value
+}
+
 export async function sendLinesToQueue(
   _state: ProductionFormState,
   formData: FormData,
@@ -87,6 +108,26 @@ export async function sendLinesToQueue(
   redirect(`${next}?aviso=enviada`)
 }
 
+export async function sendReplenishment(
+  _state: ProductionFormState,
+  formData: FormData,
+): Promise<ProductionFormState> {
+  const productId = parseId(String(formData.get("product_id") ?? ""))
+  const quantity = parseQuantity(String(formData.get("quantity") ?? ""))
+  if (productId == null) return { error: "Escolha um produto da loja." }
+  if (quantity == null) return { error: "Informe a quantidade da reposição." }
+
+  const { supabase, accessToken } = await requireSession()
+  const { data, error } = await supabase.functions.invoke("production", {
+    body: { action: "replenish", productId, quantity },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error) }
+
+  refreshReplenishment(productIdOf(data))
+  redirect("/producao?aviso=reposicao")
+}
+
 export async function startLine(
   _state: ProductionFormState,
   formData: FormData,
@@ -95,6 +136,17 @@ export async function startLine(
   const printerId = parseId(String(formData.get("printer_id") ?? ""))
   if (lineId == null) return { error: "Não foi possível produzir." }
   if (printerId == null) return { error: "Escolha a impressora." }
+
+  if (String(formData.get("kind") ?? "") === "replenishment") {
+    const { supabase, accessToken } = await requireSession()
+    const { data, error } = await supabase.functions.invoke("production", {
+      body: { action: "startReplenishment", replenishmentId: lineId, printerId },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+    if (error) return { error: await invokeError(error) }
+    refreshReplenishment(productIdOf(data))
+    redirect("/producao?aviso=comecada")
+  }
 
   const { supabase, accessToken } = await requireSession()
   const { data, error } = await supabase.functions.invoke("production", {
@@ -130,15 +182,26 @@ async function closeLine(
     grams.push({ type: types[index], color: colors[index], grams: amount })
   }
 
+  const kind = String(formData.get("kind") ?? "")
   const { supabase, accessToken } = await requireSession()
   const { data, error } = await supabase.functions.invoke("production", {
-    body: { action, lineId, grams },
+    body: kind === "replenishment"
+      ? {
+        action: action === "complete" ? "completeReplenishment" : "failReplenishment",
+        replenishmentId: lineId,
+        grams,
+      }
+      : { action, lineId, grams },
     headers: { Authorization: `Bearer ${accessToken}` },
   })
   if (error) return { error: await invokeError(error) }
 
-  const orderId = typeof data?.orderId === "number" ? data.orderId : Number(data?.orderId)
-  refreshShop(Number.isInteger(orderId) && orderId > 0 ? [orderId] : [])
+  if (kind === "replenishment") {
+    refreshReplenishment(productIdOf(data))
+  } else {
+    const orderId = typeof data?.orderId === "number" ? data.orderId : Number(data?.orderId)
+    refreshShop(Number.isInteger(orderId) && orderId > 0 ? [orderId] : [])
+  }
 
   const warnings = Array.isArray(data?.warnings)
     ? data.warnings.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)

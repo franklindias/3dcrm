@@ -34,16 +34,22 @@ export type AttemptView = {
 
 export type QueueLine = {
   id: number
-  orderId: number
-  customerName: string
+  kind: "order" | "replenishment"
+  orderId: number | null
+  customerName: string | null
   productName: string
   quantity: number
-  unitPriceCents: number
+  unitPriceCents: number | null
   status: ProductionStatus
   printerLabel: string | null
   grams: GramField[]
   packagingLabel: string
   attempts: AttemptView[]
+}
+
+export type ShelfProduct = {
+  id: number
+  name: string
 }
 
 export type ReadyOrder = {
@@ -83,6 +89,17 @@ function gramsLabel(grams: GramField[]): string {
   return grams.map((item) => `${item.grams} g de ${item.type} ${item.color}`).join(", ")
 }
 
+function readAttemptGrams(grams: unknown): GramField[] {
+  if (!Array.isArray(grams)) return []
+  return grams.flatMap((item) => {
+    if (!item || typeof item !== "object") return []
+    const record = item as { type?: unknown; color?: unknown; grams?: unknown }
+    const amount = typeof record.grams === "number" ? record.grams : Number(record.grams)
+    if (typeof record.type !== "string" || typeof record.color !== "string" || !Number.isSafeInteger(amount)) return []
+    return [{ type: record.type, color: record.color, grams: amount }]
+  })
+}
+
 type ItemRow = {
   id: number | string
   order_id: number | string
@@ -101,11 +118,21 @@ type OrderRow = {
   customers: unknown
 }
 
+const failedRead = {
+  pending: [] as PendingLine[],
+  queue: [] as QueueLine[],
+  printers: [] as PrinterOption[],
+  readyOrders: [] as ReadyOrder[],
+  products: [] as ShelfProduct[],
+  error: readError,
+}
+
 export async function readProduction(): Promise<{
   pending: PendingLine[]
   queue: QueueLine[]
   printers: PrinterOption[]
   readyOrders: ReadyOrder[]
+  products: ShelfProduct[]
   error: string | null
 }> {
   const supabase = await createClient()
@@ -114,45 +141,67 @@ export async function readProduction(): Promise<{
     .select("id, customer_id, customers(name)")
     .eq("status", "confirmed")
 
-  if (orderError) return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
+  if (orderError) return failedRead
 
   const orderRows = (orders ?? []) as OrderRow[]
   const orderIds = orderRows.flatMap((row) => {
     const id = asInt(row.id)
     return id == null ? [] : [id]
   })
-  if (orderIds.length === 0) {
-    const { data: printers, error: printerError } = await supabase
-      .from("printers")
-      .select("id, watts, purchase_price_centavos")
-      .order("id", { ascending: true })
-    if (printerError) return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
-    return {
-      pending: [],
-      queue: [],
-      printers: ((printers ?? []) as { id: number; watts: number; purchase_price_centavos: number }[]).map((printer) => ({
-        id: printer.id,
-        label: printerLabel(printer),
-      })),
-      readyOrders: [],
-      error: null,
-    }
-  }
+  const [
+    { data: items, error: itemError },
+    { data: replenishmentRows, error: replenishmentError },
+    { data: shelfRows, error: shelfProductError },
+  ] = await Promise.all([
+    orderIds.length === 0
+      ? Promise.resolve({ data: [], error: null })
+      : supabase
+        .from("order_items")
+        .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id")
+        .in("order_id", orderIds)
+        .order("id", { ascending: true }),
+    supabase
+      .from("replenishments")
+      .select("id, product_id, quantity, production_status, printer_id")
+      .order("id", { ascending: true }),
+    supabase
+      .from("products")
+      .select("id, name")
+      .eq("availability", "for_sale")
+      .is("archived_at", null)
+      .order("name", { ascending: true }),
+  ])
 
-  const { data: items, error: itemError } = await supabase
-    .from("order_items")
-    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id")
-    .in("order_id", orderIds)
-    .order("id", { ascending: true })
-
-  if (itemError) return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
+  if (itemError || replenishmentError || shelfProductError) return failedRead
 
   const rows = (items ?? []) as ItemRow[]
-  const productIds = [...new Set(rows.flatMap((row) => {
-    const id = asInt(row.product_id)
-    return id == null ? [] : [id]
-  }))]
+  const replenishments = (replenishmentRows ?? []) as {
+    id: number | string
+    product_id: number | string
+    quantity: number | string
+    production_status: ProductionStatus
+    printer_id: number | string | null
+  }[]
+  const shelfProducts: ShelfProduct[] = []
+  for (const product of (shelfRows ?? []) as { id: number | string; name: string }[]) {
+    const id = asInt(product.id)
+    if (id != null && product.name.trim()) shelfProducts.push({ id, name: product.name })
+  }
+  const productIds = [...new Set([
+    ...rows.flatMap((row) => {
+      const id = asInt(row.product_id)
+      return id == null ? [] : [id]
+    }),
+    ...replenishments.flatMap((row) => {
+      const id = asInt(row.product_id)
+      return id == null ? [] : [id]
+    }),
+  ])]
   const lineIds = rows.flatMap((row) => {
+    const id = asInt(row.id)
+    return id == null ? [] : [id]
+  })
+  const replenishmentIds = replenishments.flatMap((row) => {
     const id = asInt(row.id)
     return id == null ? [] : [id]
   })
@@ -162,6 +211,7 @@ export async function readProduction(): Promise<{
     { data: filaments, error: filamentError },
     { data: packaging, error: packagingError },
     { data: attempts, error: attemptError },
+    { data: replenishmentAttempts, error: replenishmentAttemptError },
     { data: printers, error: printerError },
   ] = await Promise.all([
     productIds.length === 0
@@ -176,11 +226,14 @@ export async function readProduction(): Promise<{
     lineIds.length === 0
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("production_attempts").select("order_item_id, printer_id, grams, created_at").in("order_item_id", lineIds),
+    replenishmentIds.length === 0
+      ? Promise.resolve({ data: [], error: null })
+      : supabase.from("production_attempts").select("replenishment_id, printer_id, grams, created_at").in("replenishment_id", replenishmentIds),
     supabase.from("printers").select("id, watts, purchase_price_centavos").order("id", { ascending: true }),
   ])
 
-  if (productError || filamentError || packagingError || attemptError || printerError) {
-    return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
+  if (productError || filamentError || packagingError || attemptError || replenishmentAttemptError || printerError) {
+    return failedRead
   }
 
   const skuIds = [...new Set(((packaging ?? []) as { sku_id: number | string }[]).flatMap((row) => {
@@ -190,7 +243,7 @@ export async function readProduction(): Promise<{
   const { data: skus, error: skuError } = skuIds.length === 0
     ? { data: [], error: null }
     : await supabase.from("skus").select("id, name").in("id", skuIds)
-  if (skuError) return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
+  if (skuError) return failedRead
 
   const customerByOrder = new Map<number, string>()
   for (const order of orderRows) {
@@ -250,21 +303,32 @@ export async function readProduction(): Promise<{
     const lineId = asInt(attempt.order_item_id)
     const printerId = asInt(attempt.printer_id)
     if (lineId == null) continue
-    const grams = Array.isArray(attempt.grams)
-      ? attempt.grams.flatMap((item) => {
-        if (!item || typeof item !== "object") return []
-        const record = item as { type?: unknown; color?: unknown; grams?: unknown }
-        const amount = typeof record.grams === "number" ? record.grams : Number(record.grams)
-        if (typeof record.type !== "string" || typeof record.color !== "string" || !Number.isSafeInteger(amount)) return []
-        return [{ type: record.type, color: record.color, grams: amount }]
-      })
-      : []
+    const grams = readAttemptGrams(attempt.grams)
     const list = attemptsByLine.get(lineId) ?? []
     list.push({
       printerLabel: printerLabel(printerId == null ? undefined : printerById.get(printerId)),
       gramsLabel: gramsLabel(grams),
     })
     attemptsByLine.set(lineId, list)
+  }
+
+  const attemptsByReplenishment = new Map<number, AttemptView[]>()
+  const replenishmentAttemptRows = ((replenishmentAttempts ?? []) as {
+    replenishment_id: number | string
+    printer_id: number | string
+    grams: unknown
+    created_at: string
+  }[]).slice().sort((left, right) => left.created_at.localeCompare(right.created_at))
+  for (const attempt of replenishmentAttemptRows) {
+    const replenishmentId = asInt(attempt.replenishment_id)
+    const printerId = asInt(attempt.printer_id)
+    if (replenishmentId == null) continue
+    const list = attemptsByReplenishment.get(replenishmentId) ?? []
+    list.push({
+      printerLabel: printerLabel(printerId == null ? undefined : printerById.get(printerId)),
+      gramsLabel: gramsLabel(readAttemptGrams(attempt.grams)),
+    })
+    attemptsByReplenishment.set(replenishmentId, list)
   }
 
   const pending: PendingLine[] = []
@@ -298,6 +362,7 @@ export async function readProduction(): Promise<{
     const printerId = asInt(row.printer_id)
     queue.push({
       id,
+      kind: "order",
       orderId,
       customerName,
       productName: name,
@@ -311,8 +376,37 @@ export async function readProduction(): Promise<{
     })
   }
 
+  for (const row of replenishments) {
+    const id = asInt(row.id)
+    const productId = asInt(row.product_id)
+    const quantity = asInt(row.quantity)
+    if (id == null || productId == null || quantity == null) continue
+    const recipe = (filamentsByProduct.get(productId) ?? []).slice().sort((left, right) => left.position - right.position)
+    const packs = (packagingByProduct.get(productId) ?? []).slice().sort((left, right) => left.position - right.position)
+    const grams = suggestFilamentGrams(recipe, quantity)
+    const needs = suggestPackaging(packs, quantity)
+    const printerId = asInt(row.printer_id)
+    queue.push({
+      id,
+      kind: "replenishment",
+      orderId: null,
+      customerName: null,
+      productName: productName.get(productId) ?? "Peça",
+      quantity,
+      unitPriceCents: null,
+      status: row.production_status,
+      printerLabel: printerId == null ? null : printerLabel(printerById.get(printerId)),
+      grams,
+      packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
+      attempts: attemptsByReplenishment.get(id) ?? [],
+    })
+  }
+
   queue.sort((left, right) =>
-    statusRank[left.status] - statusRank[right.status] || left.orderId - right.orderId || left.id - right.id
+    statusRank[left.status] - statusRank[right.status]
+    || (left.kind === right.kind ? 0 : left.kind === "order" ? -1 : 1)
+    || (left.orderId ?? 0) - (right.orderId ?? 0)
+    || left.id - right.id
   )
 
   const readyOrders: ReadyOrder[] = []
@@ -322,5 +416,5 @@ export async function readProduction(): Promise<{
   }
   readyOrders.sort((left, right) => left.orderId - right.orderId)
 
-  return { pending, queue, printers: printerOptions, readyOrders, error: null }
+  return { pending, queue, printers: printerOptions, readyOrders, products: shelfProducts, error: null }
 }
