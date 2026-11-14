@@ -18,4 +18,4 @@
 
 ## Comments
 
-Implementado no ramo `ticket/09-pedido-confirmado`. A migration `20261114060148_pedido_confirmado.sql` foi aplicada no projeto hospedado e a função `orders` foi publicada. Este ramo não foi mesclado em `integration/operacao-da-loja`.
+Entrou em `integration/operacao-da-loja` no commit `bb5b124`. As migrations `20261114060148_pedido_confirmado.sql` e `20261114070000_linha_do_pedido.sql` e a função `orders` já estão no projeto hospedado.
