@@ -1,7 +1,14 @@
 import type { Metadata } from "next"
 import { Composer } from "@/app/(loja)/redes/composer"
 import { ConnectButton } from "@/app/(loja)/redes/connect-button"
+import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
+import {
+  metricView,
+  type ConnectionKind,
+  type MetricFact,
+  type MetricView,
+} from "@/supabase/functions/_shared/domain"
 
 export const dynamic = "force-dynamic"
 
@@ -10,31 +17,13 @@ export const metadata: Metadata = {
 }
 
 const connections = [
-  {
-    kind: "instagram",
-    label: "Instagram",
-    button: "Conectar Instagram",
-    missing: "Sem medição. Falta conectar o Instagram.",
-  },
-  {
-    kind: "tiktok",
-    label: "TikTok",
-    button: "Conectar TikTok",
-    missing: "Sem medição. Falta conectar o TikTok.",
-  },
-  {
-    kind: "metaads",
-    label: "Meta Ads",
-    button: "Conectar Meta Ads",
-    missing: "Sem medição. Falta conectar a Meta Ads.",
-  },
-  {
-    kind: "tiktokads",
-    label: "TikTok Ads",
-    button: "Conectar TikTok Ads",
-    missing: "Sem medição. Falta conectar o TikTok Ads.",
-  },
+  { kind: "instagram", label: "Instagram", button: "Conectar Instagram" },
+  { kind: "tiktok", label: "TikTok", button: "Conectar TikTok" },
+  { kind: "metaads", label: "Meta Ads", button: "Conectar Meta Ads" },
+  { kind: "tiktokads", label: "TikTok Ads", button: "Conectar TikTok Ads" },
 ] as const
+
+const factOrder = { followers: 0, post: 1, ads: 2 } as const
 
 const avisos: Record<string, { tone: "ok" | "erro"; text: string }> = {
   conectado: { tone: "ok", text: "Conta conectada." },
@@ -52,6 +41,17 @@ const statusLabel: Record<string, string> = {
 }
 
 type AccountRow = { kind: string; display_name: string }
+type SnapshotRow = {
+  kind: "post" | "followers" | "ads"
+  account_kind: ConnectionKind
+  external_id: string
+  label: string
+  reach: number | string | null
+  engagement: number | string | null
+  followers: number | string | null
+  spend_centavos: number | string | null
+  results: number | string | null
+}
 type PostRow = {
   id: number
   body: string
@@ -69,16 +69,20 @@ export default async function RedesPage({
   const params = await searchParams
   const aviso = params.aviso ? avisos[params.aviso] : undefined
   const supabase = await createClient()
-  const [accountsResult, postsResult] = await Promise.all([
+  const [accountsResult, postsResult, snapshotsResult] = await Promise.all([
     supabase.from("social_accounts").select("kind, display_name").order("kind"),
     supabase
       .from("social_posts")
       .select("id, body, networks, status, scheduled_for, created_at")
       .order("created_at", { ascending: false })
       .limit(20),
+    supabase
+      .from("metric_snapshots")
+      .select("kind, account_kind, external_id, label, reach, engagement, followers, spend_centavos, results")
+      .order("measured_at", { ascending: false }),
   ])
 
-  if (accountsResult.error || postsResult.error) {
+  if (accountsResult.error || postsResult.error || snapshotsResult.error) {
     return (
       <article className="enter max-w-[720px]">
         <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Redes</h1>
@@ -91,7 +95,24 @@ export default async function RedesPage({
 
   const accounts = (accountsResult.data ?? []) as AccountRow[]
   const posts = (postsResult.data ?? []) as PostRow[]
+  const snapshots = (snapshotsResult.data ?? []) as SnapshotRow[]
   const byKind = new Map(accounts.map((account) => [account.kind, account.display_name]))
+  const factsByKind = new Map<ConnectionKind, MetricFact[]>()
+  for (const row of snapshots) {
+    if (!isSnapshotKind(row.kind) || !isConnectionKind(row.account_kind)) continue
+    const facts = factsByKind.get(row.account_kind) ?? []
+    facts.push({
+      id: row.external_id,
+      kind: row.kind,
+      label: row.label,
+      reach: numberOrNull(row.reach),
+      engagement: numberOrNull(row.engagement),
+      followers: numberOrNull(row.followers),
+      spendCents: numberOrNull(row.spend_centavos),
+      results: numberOrNull(row.results),
+    })
+    factsByKind.set(row.account_kind, facts)
+  }
 
   return (
     <article className="enter max-w-[720px]">
@@ -121,17 +142,17 @@ export default async function RedesPage({
         <ul className="mt-2">
           {connections.map((connection) => {
             const displayName = byKind.get(connection.kind)
+            const facts = (factsByKind.get(connection.kind) ?? []).slice().sort(
+              (left, right) => factOrder[left.kind] - factOrder[right.kind],
+            )
+            const view = metricView(connection.kind, Boolean(displayName), facts)
             return (
               <li key={connection.kind} className="border-b border-line py-4">
-                <div className="flex flex-col gap-3 min-[720px]:flex-row min-[720px]:items-center min-[720px]:justify-between">
-                  <div>
+                <div className="flex flex-col gap-3 min-[720px]:flex-row min-[720px]:items-start min-[720px]:justify-between">
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-sm text-ink">{connection.label}</h3>
-                    {displayName ? (
-                      <p className="mt-1 text-sm text-muted">{displayName}</p>
-                    ) : (
-                      <p className="mt-1 text-sm text-ink">{connection.missing}</p>
-                    )}
-                    {displayName ? <p className="mt-1 text-sm text-ink">Ainda sem medição.</p> : null}
+                    {displayName ? <p className="mt-1 text-sm text-muted">{displayName}</p> : null}
+                    <Measurement view={view} />
                   </div>
                   {displayName ? null : (
                     <ConnectButton kind={connection.kind} label={connection.button} />
@@ -177,6 +198,67 @@ export default async function RedesPage({
       </section>
     </article>
   )
+}
+
+function Measurement({ view }: { view: MetricView }) {
+  if (view.state !== "measured") {
+    return <p className="mt-1 text-sm text-ink">{view.text}</p>
+  }
+
+  return (
+    <div className="mt-3">
+      {view.facts.map((fact) => {
+        const lines = linesFor(fact)
+        return (
+          <div key={fact.id} className="mt-3 first:mt-0">
+            {fact.kind === "followers" ? null : <p className="text-sm text-ink">{fact.label}</p>}
+            <dl>
+              {lines.map((line) => (
+                <div key={line.label} className="flex items-baseline justify-between gap-4">
+                  <dt className="text-sm text-muted">{line.label}</dt>
+                  <dd className="font-mono text-sm tabular-nums text-ink">{line.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function linesFor(fact: MetricFact): { label: string; value: string }[] {
+  if (fact.kind === "followers" && fact.followers != null) {
+    return [{ label: "Seguidores", value: formatCount(fact.followers) }]
+  }
+  if (fact.kind === "post") {
+    return [
+      fact.reach == null ? null : { label: "Alcance", value: formatCount(fact.reach) },
+      fact.engagement == null ? null : { label: "Engajamento", value: formatCount(fact.engagement) },
+    ].filter((line): line is { label: string; value: string } => line != null)
+  }
+  return [
+    fact.spendCents == null ? null : { label: "Gasto", value: formatCents(fact.spendCents) },
+    fact.results == null ? null : { label: "Resultado", value: formatCount(fact.results) },
+  ].filter((line): line is { label: string; value: string } => line != null)
+}
+
+function formatCount(value: number): string {
+  return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 }).format(value)
+}
+
+function numberOrNull(value: number | string | null): number | null {
+  if (value == null || value === "") return null
+  const parsed = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function isConnectionKind(value: string): value is ConnectionKind {
+  return value === "instagram" || value === "tiktok" || value === "metaads" || value === "tiktokads"
+}
+
+function isSnapshotKind(value: string): value is MetricFact["kind"] {
+  return value === "post" || value === "followers" || value === "ads"
 }
 
 function networkNames(networks: string[]): string {
