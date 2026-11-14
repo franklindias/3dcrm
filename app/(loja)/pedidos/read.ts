@@ -19,6 +19,7 @@ export type OrderItemView = {
   unitPriceCents: number
   sentToQueue: boolean
   takenFromShelf: boolean
+  productionStatus: "waiting" | "printing" | "ready" | null
 }
 
 export type OrderView = {
@@ -121,6 +122,7 @@ type LineRow = {
   unit_price_cents: number | string
   sent_to_queue: boolean
   taken_from_shelf: boolean
+  production_status: "waiting" | "printing" | "ready" | null
   position: number
   products: unknown
 }
@@ -140,6 +142,7 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
     unitPriceCents: Number(line.unit_price_cents),
     sentToQueue: line.sent_to_queue,
     takenFromShelf: line.taken_from_shelf,
+    productionStatus: line.production_status ?? null,
   }))
   const priced = priceOrder({
     lines: viewLines,
@@ -169,7 +172,7 @@ async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error:
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("order_items")
-    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, position, products(name)")
+    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, position, products(name)")
     .in("order_id", orderIds)
     .order("position", { ascending: true })
 

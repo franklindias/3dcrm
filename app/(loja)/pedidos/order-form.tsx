@@ -21,6 +21,7 @@ export type OrderFormLine = {
   price: string
   locked: boolean
   productName: string
+  statusLabel?: string
 }
 
 type OrderFormProps = {
@@ -266,6 +267,7 @@ export function OrderForm({
                   <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
                   <p className="text-sm text-ink">{line.productName}</p>
                   <p className="font-mono text-sm text-ink">Quantidade {line.quantity}</p>
+                  {line.statusLabel ? <p className="text-sm text-ink">{line.statusLabel}</p> : null}
                 </>
               ) : (
                 <>
