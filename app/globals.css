@@ -35,6 +35,8 @@ html.dark {
   --color-button-fg: var(--button-fg);
   --color-failure: #9f2f2d;
   --color-failure-bg: #fdebec;
+  --color-attention: #956400;
+  --color-attention-bg: #fbf3db;
 }
 
 html {
