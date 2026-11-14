@@ -11,7 +11,7 @@ export type OrderProduct = {
   staleCost: string | null
 }
 
-export type OrderLineView = {
+export type OrderItemView = {
   id: number
   productId: number
   productName: string
@@ -26,7 +26,7 @@ export type OrderView = {
   status: "draft" | "confirmed" | "canceled"
   customerId: string
   customerName: string
-  lines: OrderLineView[]
+  lines: OrderItemView[]
   discountKind: "reais" | "percent"
   reaisCents: number | null
   basisPoints: number | null
@@ -168,7 +168,7 @@ async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error:
   if (orderIds.length === 0) return { lines: [], error: false }
   const supabase = await createClient()
   const { data, error } = await supabase
-    .from("order_lines")
+    .from("order_items")
     .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, position, products(name)")
     .in("order_id", orderIds)
     .order("position", { ascending: true })

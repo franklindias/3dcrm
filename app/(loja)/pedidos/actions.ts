@@ -9,7 +9,7 @@ import { parsePercentToBasisPoints, parseReaisToCents } from "@/lib/money"
 
 export type OrderFormState = { error: string } | null
 
-type OrderLinePayload = {
+type OrderItemPayload = {
   id: number | null
   productId: number
   quantity: number
@@ -57,7 +57,7 @@ function parseQuantity(raw: string): number | null {
   return value
 }
 
-function readLines(formData: FormData): OrderLinePayload[] | { error: string } {
+function readLines(formData: FormData): OrderItemPayload[] | { error: string } {
   const ids = formData.getAll("line_id").map((value) => String(value).trim())
   const products = formData.getAll("line_product").map((value) => String(value).trim())
   const quantities = formData.getAll("line_quantity").map((value) => String(value))
@@ -66,7 +66,7 @@ function readLines(formData: FormData): OrderLinePayload[] | { error: string } {
     return { error: "Inclua ao menos uma linha." }
   }
 
-  const lines: OrderLinePayload[] = []
+  const lines: OrderItemPayload[] = []
   for (let index = 0; index < products.length; index += 1) {
     const productId = Number(products[index])
     const quantity = parseQuantity(quantities[index] ?? "")

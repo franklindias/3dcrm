@@ -69,7 +69,7 @@ export function OrderForm({
     if (state?.error) alertRef.current?.focus()
   }, [state])
 
-  const quote = useMemo(() => {
+  const priced = useMemo(() => {
     if (lines.length === 0) return { ok: false as const, message: "Inclua ao menos uma linha." }
     const pricedLines = []
     for (const line of lines) {
@@ -414,20 +414,20 @@ export function OrderForm({
       <dl className="border-t border-line text-sm" aria-live="polite">
         <div className="flex justify-between gap-4 border-b border-line py-3">
           <dt className="text-muted">Soma</dt>
-          <dd className="font-mono text-ink">{quote.ok ? formatCents(quote.linesCents) : "—"}</dd>
+          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.linesCents) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4 border-b border-line py-3">
           <dt className="text-muted">Desconto</dt>
-          <dd className="font-mono text-ink">{quote.ok ? formatCents(quote.discountCents) : "—"}</dd>
+          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.discountCents) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4 border-b border-line py-3">
           <dt className="text-ink">Total</dt>
-          <dd className="font-mono text-ink">{quote.ok ? formatCents(quote.totalCents) : "—"}</dd>
+          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
         </div>
       </dl>
 
-      {quote.ok ? null : (
-        <p className="text-sm text-muted">{quote.message}</p>
+      {priced.ok ? null : (
+        <p className="text-sm text-muted">{priced.message}</p>
       )}
       {state?.error ? (
         <p

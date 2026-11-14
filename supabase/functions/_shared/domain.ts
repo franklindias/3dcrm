@@ -579,7 +579,7 @@ const LINE_REQUIRED = "Inclua ao menos uma linha."
 const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
 const PERCENT_SCALE = 10_000
 
-export type OrderLineInput = {
+export type OrderItemInput = {
   id: string | null
   productId: string
   quantity: number
@@ -587,7 +587,7 @@ export type OrderLineInput = {
   staleCost: boolean
 }
 
-export type ExistingOrderLine = {
+export type ExistingOrderItem = {
   id: string
   productId: string
   quantity: number
@@ -596,11 +596,11 @@ export type ExistingOrderLine = {
   takenFromShelf: boolean
 }
 
-export type OrderDiscount =
+export type Discount =
   | { kind: "reais"; cents: number }
   | { kind: "percent"; basisPoints: number }
 
-export type OrderLine = {
+export type OrderItem = {
   id: string | null
   productId: string
   quantity: number
@@ -610,11 +610,11 @@ export type OrderLine = {
   takenFromShelf: boolean
 }
 
-export type ShopOrder = {
+export type Order = {
   status: "draft" | "confirmed"
   customerId: string
-  lines: OrderLine[]
-  discount: OrderDiscount
+  lines: OrderItem[]
+  discount: Discount
   linesCents: number
   discountCents: number
   totalCents: number
@@ -625,7 +625,7 @@ export type ShopOrder = {
 }
 
 export type OrderDecision =
-  | { ok: true; order: ShopOrder }
+  | { ok: true; order: Order }
   | { ok: false; message: string }
 
 export type SaleRecord = {
@@ -638,7 +638,7 @@ function wholeNumber(value: number): boolean {
   return Number.isSafeInteger(value)
 }
 
-function emptyMovement(): Pick<ShopOrder, "payments" | "queue" | "shelfMovements"> {
+function emptyMovement(): Pick<Order, "payments" | "queue" | "shelfMovements"> {
   return { payments: [], queue: [], shelfMovements: [] }
 }
 
@@ -657,7 +657,7 @@ export function priceOrder(input: {
     linesCents: number
     discountCents: number
     totalCents: number
-    discount: OrderDiscount
+    discount: Discount
   }
   | { ok: false; message: string } {
   if (input.reaisCents != null && input.basisPoints != null) {
@@ -711,10 +711,10 @@ export function priceOrder(input: {
 
 export function draftOrder(input: {
   customerId: string | null
-  lines: readonly OrderLineInput[]
+  lines: readonly OrderItemInput[]
   reaisCents: number | null
   basisPoints: number | null
-  existing: readonly ExistingOrderLine[]
+  existing: readonly ExistingOrderItem[]
   status?: "draft" | "confirmed"
   confirmedOn?: string | null
 }): OrderDecision {
@@ -722,7 +722,7 @@ export function draftOrder(input: {
   if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
 
   const seen = new Set<string>()
-  const lines: OrderLine[] = []
+  const lines: OrderItem[] = []
 
   for (const line of input.lines) {
     const productId = line.productId.trim()
@@ -786,7 +786,7 @@ export function draftOrder(input: {
   }
 }
 
-export function confirmOrder(order: ShopOrder, confirmedOn: string): OrderDecision {
+export function confirmOrder(order: Order, confirmedOn: string): OrderDecision {
   if (order.status !== "draft") {
     return { ok: false, message: "Esse pedido já está confirmado." }
   }

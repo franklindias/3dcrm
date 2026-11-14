@@ -5,8 +5,8 @@ import {
   customersForNewSale,
   draftOrder,
   prepareCustomer,
-  type ExistingOrderLine,
-  type OrderLineInput,
+  type ExistingOrderItem,
+  type OrderItemInput,
 } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -110,7 +110,7 @@ function publishableKey(): string | null {
   }
 }
 
-function lineInput(row: LineRow): OrderLineInput {
+function lineInput(row: LineRow): OrderItemInput {
   return {
     id: String(row.id),
     productId: String(row.product_id),
@@ -120,7 +120,7 @@ function lineInput(row: LineRow): OrderLineInput {
   }
 }
 
-function existingLine(row: LineRow): ExistingOrderLine {
+function existingLine(row: LineRow): ExistingOrderItem {
   return {
     id: String(row.id),
     productId: String(row.product_id),
@@ -141,7 +141,7 @@ async function loadOrder(supabase: SupabaseClient, orderId: number): Promise<{ o
   if (error || !data) throw new Error("Não foi possível salvar o pedido.")
 
   const { data: lines, error: lineError } = await supabase
-    .from("order_lines")
+    .from("order_items")
     .select("id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf")
     .eq("order_id", orderId)
     .order("position", { ascending: true })
@@ -156,7 +156,7 @@ async function assertProducts(supabase: SupabaseClient, productIds: number[]): P
   if (error || (data?.length ?? 0) !== ids.length) throw new Error("Escolha um produto da loja.")
 }
 
-function persistedLines(lines: readonly OrderLineInput[]) {
+function persistedLines(lines: readonly OrderItemInput[]) {
   return lines.map((line) => ({
     id: line.id == null ? null : asInt(line.id, "Essa linha não está no pedido."),
     productId: asInt(line.productId, "Escolha um produto da loja."),
@@ -169,7 +169,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
   let customerId: string | null = null
   let status: "draft" | "confirmed" = "draft"
   let confirmedOn: string | null = null
-  let existing: ExistingOrderLine[] = []
+  let existing: ExistingOrderItem[] = []
   let createCustomer: {
     name: string
     phone: string
