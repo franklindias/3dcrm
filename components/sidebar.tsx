@@ -32,15 +32,18 @@ const icons: Record<(typeof sections)[number]["href"], Icon> = {
 
 export function Sidebar({
   open,
+  locked = false,
   onNavigate,
 }: {
   open: boolean
+  locked?: boolean
   onNavigate: () => void
 }) {
   const pathname = usePathname()
 
   return (
     <aside
+      inert={locked ? true : undefined}
       className={[
         "drawer z-30 w-[232px] shrink-0 flex-col border-r border-line bg-canvas font-sans overscroll-contain",
         "fixed bottom-0 left-0 top-[52px]",

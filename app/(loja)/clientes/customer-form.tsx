@@ -3,13 +3,20 @@
 import { useActionState, useEffect, useRef, useState } from "react"
 import { saveCustomer, type CustomerFormState } from "@/app/(loja)/clientes/actions"
 import { MONTHS } from "@/app/(loja)/clientes/months"
+import type { Customer } from "@/supabase/functions/_shared/domain"
 
-export function CustomerForm() {
+export function CustomerForm({
+  customer,
+  returnTo,
+}: {
+  customer?: Pick<Customer, "id" | "name" | "phone" | "birthday">
+  returnTo: string
+}) {
   const [state, action, pending] = useActionState<CustomerFormState, FormData>(saveCustomer, null)
-  const [name, setName] = useState("")
-  const [phone, setPhone] = useState("")
-  const [day, setDay] = useState("")
-  const [month, setMonth] = useState("")
+  const [name, setName] = useState(customer?.name ?? "")
+  const [phone, setPhone] = useState(customer?.phone ?? "")
+  const [day, setDay] = useState(customer?.birthday ? String(customer.birthday.day) : "")
+  const [month, setMonth] = useState(customer?.birthday ? String(customer.birthday.month) : "")
   const alertRef = useRef<HTMLParagraphElement>(null)
 
   useEffect(() => {
@@ -17,7 +24,9 @@ export function CustomerForm() {
   }, [state])
 
   return (
-    <form action={action} className="mt-4 flex max-w-[720px] flex-col gap-4">
+    <form action={action} className="flex flex-col gap-4">
+      {customer ? <input type="hidden" name="id" value={customer.id} /> : null}
+      <input type="hidden" name="retorno" value={returnTo} />
       <div className="flex flex-col gap-2">
         <label htmlFor="cliente-nome" className="text-sm text-ink">
           Nome

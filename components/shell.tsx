@@ -1,10 +1,20 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { DrawerLockProvider, useDrawerLocked } from "@/components/drawer-lock"
 import { Header } from "@/components/header"
 import { Sidebar } from "@/components/sidebar"
 
 export function Shell({ email, children }: { email: string; children: React.ReactNode }) {
+  return (
+    <DrawerLockProvider>
+      <ShellFrame email={email}>{children}</ShellFrame>
+    </DrawerLockProvider>
+  )
+}
+
+function ShellFrame({ email, children }: { email: string; children: React.ReactNode }) {
+  const locked = useDrawerLocked()
   const [open, setOpen] = useState(false)
   const [narrow, setNarrow] = useState(false)
   const wasOpen = useRef(false)
@@ -40,20 +50,26 @@ export function Shell({ email, children }: { email: string; children: React.Reac
 
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas">
-      <a href="#conteudo" className="skip-link">
+      <a href="#conteudo" className="skip-link" inert={locked ? true : undefined}>
         Ir para o conteúdo
       </a>
       {open ? (
         <button
           type="button"
           aria-label="Fechar seções"
+          inert={locked ? true : undefined}
           className="fixed inset-x-0 bottom-0 top-[52px] z-20 bg-[#111111]/40 min-[720px]:hidden"
           onClick={() => setOpen(false)}
         />
       ) : null}
-      <Sidebar open={open} onNavigate={() => setOpen(false)} />
+      <Sidebar open={open} locked={locked} onNavigate={() => setOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col bg-surface">
-        <Header email={email} menuOpen={open} onToggleMenu={() => setOpen((current) => !current)} />
+        <Header
+          email={email}
+          locked={locked}
+          menuOpen={open}
+          onToggleMenu={() => setOpen((current) => !current)}
+        />
         <main
           id="conteudo"
           tabIndex={-1}

@@ -19,6 +19,34 @@ async function shopClient() {
   return supabase
 }
 
+function listAfterSave(formData: FormData): string {
+  const fallback = "/clientes?aviso=salvo"
+  const raw = String(formData.get("retorno") ?? "")
+  if (
+    !raw.startsWith("/clientes")
+    || raw.startsWith("//")
+    || raw.includes("\\")
+    || raw.includes("://")
+    || raw.includes("\n")
+  ) {
+    return fallback
+  }
+
+  let url: URL
+  try {
+    url = new URL(raw, "http://127.0.0.1")
+  } catch {
+    return fallback
+  }
+  if (url.pathname !== "/clientes") return fallback
+
+  url.searchParams.delete("novo")
+  url.searchParams.delete("editar")
+  url.searchParams.set("aviso", "salvo")
+  const query = url.searchParams.toString()
+  return query ? `/clientes?${query}` : "/clientes"
+}
+
 function birthdayFromForm(formData: FormData): BirthdayDraft | null {
   const dayRaw = String(formData.get("birthday_day") ?? "").trim()
   const monthRaw = String(formData.get("birthday_month") ?? "").trim()
@@ -34,6 +62,9 @@ export async function saveCustomer(
   formData: FormData,
 ): Promise<CustomerFormState> {
   const supabase = await shopClient()
+  const id = String(formData.get("id") ?? "").trim()
+  if (id && !/^[1-9]\d*$/.test(id)) return { error: "Esse cliente não está na loja." }
+
   const prepared = prepareCustomer({
     name: String(formData.get("name") ?? ""),
     phone: String(formData.get("phone") ?? ""),
@@ -42,22 +73,23 @@ export async function saveCustomer(
   if (!prepared.ok) return { error: prepared.message }
 
   const { birthday } = prepared.customer
-  const { data, error } = await supabase
-    .from("customers")
-    .insert({
-      name: prepared.customer.name,
-      phone: prepared.customer.phone,
-      birthday_day: birthday?.day ?? null,
-      birthday_month: birthday?.month ?? null,
-    })
-    .select("id")
+  const payload = {
+    name: prepared.customer.name,
+    phone: prepared.customer.phone,
+    birthday_day: birthday?.day ?? null,
+    birthday_month: birthday?.month ?? null,
+  }
+  const saved = id
+    ? await supabase.from("customers").update(payload).eq("id", id).select("id")
+    : await supabase.from("customers").insert(payload).select("id")
 
-  if (error || !data?.length) {
+  if (saved.error || !saved.data?.length) {
     return { error: "Não foi possível salvar o cliente. Tente de novo." }
   }
 
   revalidatePath("/clientes")
-  redirect("/clientes?aviso=salvo")
+  if (id) revalidatePath(`/clientes/${id}`)
+  redirect(listAfterSave(formData))
 }
 
 export async function archiveCustomer(
@@ -85,5 +117,5 @@ export async function archiveCustomer(
 
   revalidatePath("/clientes")
   revalidatePath(`/clientes/${id}`)
-  redirect(`/clientes/${id}?aviso=arquivado`)
+  redirect(`/clientes/${id}?aba=dados&aviso=arquivado`)
 }
