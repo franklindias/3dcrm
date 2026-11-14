@@ -2,10 +2,12 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
+import { PaymentForm } from "@/app/(loja)/pedidos/payment-form"
 import { ShelfFulfillment } from "@/app/(loja)/pedidos/shelf-fulfillment"
-import { readOrder, readOrderProducts } from "@/app/(loja)/pedidos/read"
+import { readOrder, readOrderProducts, type PaymentView } from "@/app/(loja)/pedidos/read"
+import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { SendOrderLines } from "@/app/(loja)/producao/queue"
-import { centsToReaisInput, discountToInput } from "@/lib/money"
+import { centsToReaisInput, discountToInput, formatCents } from "@/lib/money"
 import { orderReady } from "@/supabase/functions/_shared/domain"
 
 type PageProps = {
@@ -16,9 +18,16 @@ type PageProps = {
 const notices: Record<string, string> = {
   salvo: "Pedido salvo",
   confirmado: "Pedido confirmado",
+  lancado: "Pagamento lançado",
   atendida: "Linha atendida pelo estoque",
   pronto: "Pedido pronto",
   enviada: "Linhas enviadas",
+}
+
+const paymentLabel: Record<PaymentView["method"], string> = {
+  pix: "Pix",
+  cash: "Dinheiro",
+  card: "Cartão",
 }
 
 const productionLabel = {
@@ -46,12 +55,16 @@ export default async function Page({ params, searchParams }: PageProps) {
   const { id } = await params
   const { aviso, erro } = await searchParams
   const [read, products] = await Promise.all([readOrder(id), readOrderProducts()])
-  if (read.error || products.error) {
+  const files = await readProductFileLinks([
+    ...products.products.map((item) => item.id),
+    ...(read.order?.lines.map((line) => line.productId) ?? []),
+  ])
+  if (read.error || products.error || files.error) {
     return (
       <article className="enter max-w-[720px]">
         <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Pedido</h1>
         <p role="alert" className="mt-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {read.error ?? products.error}
+          {read.error ?? products.error ?? files.error}
         </p>
       </article>
     )
@@ -105,9 +118,11 @@ export default async function Page({ params, searchParams }: PageProps) {
           productName: line.productName,
           statusLabel: line.productionStatus ? productionLabel[line.productionStatus] : undefined,
         }))}
+        filesByProduct={files.links}
         discountKind={order.discountKind}
         discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
         confirmable={order.status === "draft"}
+        receivedCents={order.receivedCents}
       />
       <ShelfFulfillment
         orderId={order.id}
@@ -129,6 +144,51 @@ export default async function Page({ params, searchParams }: PageProps) {
           )}
           returnTo={`/pedidos/${order.id}`}
         />
+      ) : null}
+      {order.status === "confirmed" ? (
+        <section className="mt-12 max-w-[720px]">
+          <h2 className="text-base text-ink">Pagamento</h2>
+          {order.payments.length === 0 ? (
+            <p className="mt-3 text-sm text-muted">
+              Nenhum pagamento ainda. Lance a entrada ou o valor do pedido.
+            </p>
+          ) : (
+            <table className="mt-4 w-full border-collapse text-left text-sm">
+              <caption className="sr-only">Pagamentos do pedido</caption>
+              <thead className="text-muted">
+                <tr>
+                  <th scope="col" className="border-b border-line py-2 pe-4 font-normal">
+                    Meio
+                  </th>
+                  <th scope="col" className="border-b border-line py-2 text-right font-normal">
+                    Valor
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {order.payments.map((payment) => (
+                  <tr key={payment.id}>
+                    <td className="border-b border-line py-3 pe-4 text-ink">{paymentLabel[payment.method]}</td>
+                    <td className="border-b border-line py-3 text-right font-mono text-ink">
+                      {formatCents(payment.amountCents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <dl className="mt-4 border-t border-line text-sm">
+            <div className="flex justify-between gap-4 border-b border-line py-3">
+              <dt className="text-muted">Recebido</dt>
+              <dd className="font-mono text-ink">{formatCents(order.receivedCents)}</dd>
+            </div>
+            <div className="flex justify-between gap-4 border-b border-line py-3">
+              <dt className="text-ink">Saldo</dt>
+              <dd className="font-mono text-ink">{formatCents(order.balanceCents)}</dd>
+            </div>
+          </dl>
+          <PaymentForm orderId={order.id} />
+        </section>
       ) : null}
     </article>
   )

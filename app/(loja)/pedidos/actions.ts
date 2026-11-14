@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { prepareCustomer, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
-import { parsePercentToBasisPoints, parseReaisToCents } from "@/lib/money"
+import { parsePercentToBasisPoints, parseReaisToCents, parseSignedReaisToCents } from "@/lib/money"
 
 export type OrderFormState = { error: string } | null
 
@@ -27,16 +27,19 @@ async function requireSession() {
   return { supabase, accessToken }
 }
 
-async function invokeError(error: unknown): Promise<string> {
-  if (error instanceof FunctionsHttpError && error.context instanceof Response) {
-    try {
-      const payload = (await error.context.json()) as { error?: unknown }
-      if (typeof payload.error === "string" && payload.error.trim()) return payload.error
-    } catch {
-      return "Não foi possível salvar o pedido."
-    }
+async function invokeError(error: unknown, fallback = "Não foi possível salvar o pedido."): Promise<string> {
+  if (!(error instanceof FunctionsHttpError) || !error.context || typeof error.context !== "object") {
+    return fallback
   }
-  return "Não foi possível salvar o pedido."
+  const read = "json" in error.context ? error.context.json : null
+  if (typeof read !== "function") return fallback
+  try {
+    const payload = (await read.call(error.context)) as { error?: unknown }
+    if (typeof payload?.error === "string" && payload.error.trim()) return payload.error
+  } catch {
+    return fallback
+  }
+  return fallback
 }
 
 function birthdayFromForm(formData: FormData): BirthdayDraft | null {
@@ -182,6 +185,33 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
   revalidatePath(`/pedidos/${savedId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
   redirect(`/pedidos/${savedId}?aviso=${acao === "confirmar" ? "confirmado" : "salvo"}`)
+}
+
+export async function launchPayment(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
+  const orderRaw = String(formData.get("order_id") ?? "").trim()
+  const orderId = Number(orderRaw)
+  if (!Number.isInteger(orderId) || orderId <= 0) return { error: "Não foi possível lançar o pagamento." }
+
+  const method = String(formData.get("method") ?? "")
+  if (method !== "pix" && method !== "cash" && method !== "card") {
+    return { error: "Escolha pix, dinheiro ou cartão." }
+  }
+
+  const amountCents = parseSignedReaisToCents(String(formData.get("amount") ?? ""))
+  if (amountCents == null || amountCents === 0) {
+    return { error: "Informe o valor do pagamento. Exemplo: 10,00." }
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const { error } = await supabase.functions.invoke("orders", {
+    body: { action: "pay", orderId, method, amountCents },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível lançar o pagamento.") }
+
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${orderId}`)
+  redirect(`/pedidos/${orderId}?aviso=lancado`)
 }
 
 export async function takeFromShelf(formData: FormData): Promise<void> {

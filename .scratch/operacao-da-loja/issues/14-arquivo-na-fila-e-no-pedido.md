@@ -4,9 +4,13 @@
 
 **Blocked by:** 07 Arquivo do produto, 09 Pedido confirmado, 13 Fila de produção
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] O pedido mostra os arquivos do produto e deixa baixar
-- [ ] A linha na fila mostra os mesmos arquivos e deixa baixar
-- [ ] Produto sem arquivo não mostra um download quebrado
-- [ ] Sem sessão, o arquivo não baixa
+- [x] O pedido mostra os arquivos do produto e deixa baixar
+- [x] A linha na fila mostra os mesmos arquivos e deixa baixar
+- [x] Produto sem arquivo não mostra um download quebrado
+- [x] Sem sessão, o arquivo não baixa
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `3fbb6ec`. O download reusa a URL assinada do bucket `product-files`. Não houve migration nova.

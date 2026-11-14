@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react"
 import { saveOrder, type OrderFormState } from "@/app/(loja)/pedidos/actions"
 import { MONTHS } from "@/app/(loja)/clientes/months"
+import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import type { OrderProduct } from "@/app/(loja)/pedidos/read"
 import {
   centsToReaisInput,
@@ -10,7 +11,7 @@ import {
   parsePercentToBasisPoints,
   parseReaisToCents,
 } from "@/lib/money"
-import { priceOrder } from "@/supabase/functions/_shared/domain"
+import { priceOrder, totalCoversReceived } from "@/supabase/functions/_shared/domain"
 import type { Customer } from "@/supabase/functions/_shared/domain"
 
 export type OrderFormLine = {
@@ -31,9 +32,11 @@ type OrderFormProps = {
   products: OrderProduct[]
   customer: { id: string; name: string } | null
   lines: OrderFormLine[]
+  filesByProduct: Record<string, { id: number; name: string }[]>
   discountKind: "reais" | "percent"
   discountValue: string
   confirmable: boolean
+  receivedCents?: number
 }
 
 function parseQuantity(raw: string): number | null {
@@ -49,9 +52,11 @@ export function OrderForm({
   products,
   customer,
   lines: initialLines,
+  filesByProduct,
   discountKind,
   discountValue,
   confirmable,
+  receivedCents = 0,
 }: OrderFormProps) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(saveOrder, null)
   const [mode, setMode] = useState<"existing" | "new">(customers.length === 0 ? "new" : "existing")
@@ -89,8 +94,12 @@ export function OrderForm({
     if (kind === "percent" && basisPoints == null) {
       return { ok: false as const, message: "Informe a porcentagem. Exemplo: 10 ou 10,5." }
     }
-    return priceOrder({ lines: pricedLines, reaisCents, basisPoints })
-  }, [lines, kind, discount])
+    const priced = priceOrder({ lines: pricedLines, reaisCents, basisPoints })
+    if (!priced.ok) return priced
+    const covered = totalCoversReceived(priced.totalCents, receivedCents)
+    if (!covered.ok) return covered
+    return priced
+  }, [lines, kind, discount, receivedCents])
 
   function updateLine(key: string, patch: Partial<OrderFormLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)))
@@ -246,6 +255,7 @@ export function OrderForm({
         ) : null}
         {lines.map((line, index) => {
           const product = products.find((item) => String(item.id) === line.productId)
+          const files = filesByProduct[line.productId] ?? []
           return (
             <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-4">
@@ -348,6 +358,7 @@ export function OrderForm({
                   />
                 </div>
               ) : null}
+              {files.length > 0 ? <DownloadFiles files={files} /> : null}
             </div>
           )
         })}

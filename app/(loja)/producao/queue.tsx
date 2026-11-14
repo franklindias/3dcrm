@@ -1,6 +1,7 @@
 "use client"
 
 import { Fragment, useActionState } from "react"
+import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import { formatCents } from "@/lib/money"
 import {
   completeLine,
@@ -281,7 +282,14 @@ export function QueueTable({ lines, printers }: { lines: QueueLine[]; printers: 
                     <span className="mt-1 block text-muted">{line.customerName}</span>
                   ) : null}
                 </td>
-                <td className="border-b border-line py-3 text-ink">{line.productName}</td>
+                <td className="border-b border-line py-3 text-ink">
+                  {line.productName}
+                  {line.files.length > 0 ? (
+                    <div className="mt-2">
+                      <DownloadFiles files={line.files} />
+                    </div>
+                  ) : null}
+                </td>
                 <td className="border-b border-line py-3 text-right font-mono text-ink">{line.quantity}</td>
                 <td className="border-b border-line py-3 text-right font-mono text-ink">
                   {line.unitPriceCents == null ? "—" : formatCents(line.unitPriceCents)}

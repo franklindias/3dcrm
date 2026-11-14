@@ -1,7 +1,16 @@
 import { cache } from "react"
 import { readCatalog } from "@/app/(loja)/produtos/read"
 import { parseReaisToCents } from "@/lib/money"
-import { keptOrderLine, priceOrder, productsForNewSale, lastSale, type SaleRecord } from "@/supabase/functions/_shared/domain"
+import {
+  keptOrderLine,
+  lastSale,
+  orderBalanceCents,
+  priceOrder,
+  productsForNewSale,
+  receivedCents,
+  type PaymentMethod,
+  type SaleRecord,
+} from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 
 export type OrderProduct = {
@@ -24,6 +33,12 @@ export type OrderItemView = {
   productionStatus: "waiting" | "printing" | "ready" | null
 }
 
+export type PaymentView = {
+  id: number
+  method: PaymentMethod
+  amountCents: number
+}
+
 export type OrderView = {
   id: number
   status: "draft" | "confirmed" | "ready" | "canceled"
@@ -37,6 +52,9 @@ export type OrderView = {
   discountCents: number
   totalCents: number
   confirmedAt: string | null
+  payments: PaymentView[]
+  receivedCents: number
+  balanceCents: number
 }
 
 export type OrderListItem = {
@@ -205,6 +223,9 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
     discountCents: priced.discountCents,
     totalCents: priced.totalCents,
     confirmedAt: confirmedOn(row.confirmed_at),
+    payments: [],
+    receivedCents: 0,
+    balanceCents: priced.totalCents,
   }
 }
 
@@ -262,6 +283,37 @@ export async function readOrders(): Promise<{ orders: OrderListItem[]; error: st
   return { orders, error: null }
 }
 
+type PaymentRow = {
+  id: number | string
+  method: string
+  amount_cents: number | string
+}
+
+function paymentMethod(value: string): PaymentMethod | null {
+  if (value === "pix" || value === "cash" || value === "card") return value
+  return null
+}
+
+async function loadPayments(orderId: number): Promise<{ payments: PaymentView[]; error: boolean }> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("payments")
+    .select("id, method, amount_cents")
+    .eq("order_id", orderId)
+    .order("id", { ascending: true })
+
+  if (error) return { payments: [], error: true }
+  const payments: PaymentView[] = []
+  for (const row of (data ?? []) as PaymentRow[]) {
+    const id = asInt(row.id)
+    const amountCents = asInt(row.amount_cents)
+    const method = paymentMethod(row.method)
+    if (id == null || amountCents == null || method == null) return { payments: [], error: true }
+    payments.push({ id, method, amountCents })
+  }
+  return { payments, error: false }
+}
+
 export async function readOrder(id: string): Promise<{ order: OrderView | null; error: string | null }> {
   if (!/^[1-9]\d*$/.test(id)) return { order: null, error: null }
   const supabase = await createClient()
@@ -276,7 +328,21 @@ export async function readOrder(id: string): Promise<{ order: OrderView | null; 
 
   const loaded = await loadLines([Number(id)])
   if (loaded.error) return { order: null, error: readError }
-  return { order: toOrder(data as OrderRow, loaded.lines), error: null }
+  const order = toOrder(data as OrderRow, loaded.lines)
+  if (!order) return { order: null, error: null }
+
+  const payments = await loadPayments(order.id)
+  if (payments.error) return { order: null, error: readError }
+  const received = receivedCents(payments.payments)
+  return {
+    order: {
+      ...order,
+      payments: payments.payments,
+      receivedCents: received,
+      balanceCents: orderBalanceCents({ totalCents: order.totalCents, payments: payments.payments }),
+    },
+    error: null,
+  }
 }
 
 export async function readLastSale(

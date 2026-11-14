@@ -6,12 +6,19 @@ import {
   adjustShelf,
   adjustSku,
   blockedConnections,
+  acceptQuote,
   archiveProduct,
   confirmOrder,
   draftOrder,
   keptOrderLine,
+  rejectQuote,
+  reviseQuote,
+  sendQuote,
   lastSale,
+  orderBalanceCents,
   productsForNewSale,
+  receivedCents,
+  recordPayment,
   takeLineFromShelf,
   listSkus,
   metricView,
@@ -902,6 +909,252 @@ Deno.test("produto com custo desatualizado entra no pedido", () => {
   assertEquals(draft.order.totalCents, 333)
 })
 
+Deno.test("dá para vender sem orçamento", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [suporte],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  assertEquals(draft.order.quoteId, null)
+  assertEquals(draft.order.totalCents, 333)
+
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  assertEquals(confirmed.order.status, "confirmed")
+  assertEquals(confirmed.order.quoteId, null)
+  assertEquals(confirmed.order.payments, [])
+  assertEquals(confirmed.order.queue, [])
+  assertEquals(confirmed.order.shelfMovements, [])
+})
+
+Deno.test("enquanto aguarda, produtos, quantidades, preços e o desconto mudam", () => {
+  const sent = sendQuote({
+    customerId: "cliente-1",
+    lines: [{ productId: "suporte", quantity: 1, unitPriceCents: 333 }],
+    reaisCents: 0,
+    basisPoints: null,
+    sentOn: "2026-11-01T12:00:00.000Z",
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  assertEquals(sent.quote.status, "waiting")
+  assertEquals(sent.quote.linesCents, 333)
+  assertEquals(sent.quote.discountCents, 0)
+  assertEquals(sent.quote.totalCents, 333)
+
+  const revised = reviseQuote(sent.quote, {
+    lines: [
+      { productId: "vaso", quantity: 2, unitPriceCents: 500 },
+      { productId: "suporte", quantity: 3, unitPriceCents: 400 },
+    ],
+    reaisCents: null,
+    basisPoints: 1_000,
+    asOf: "2026-11-10T12:00:00.000Z",
+  })
+  if (!revised.ok) throw new Error(revised.message)
+  assertEquals(revised.quote.status, "waiting")
+  assertEquals(revised.quote.customerId, "cliente-1")
+  assertEquals(revised.quote.sentOn, "2026-11-01T12:00:00.000Z")
+  assertEquals(revised.quote.lines, [
+    { productId: "vaso", quantity: 2, unitPriceCents: 500 },
+    { productId: "suporte", quantity: 3, unitPriceCents: 400 },
+  ])
+  // 2×500 + 3×400 = 2_200. 10% da soma, uma vez: 220.
+  assertEquals(revised.quote.linesCents, 2_200)
+  assertEquals(revised.quote.discountCents, 220)
+  assertEquals(revised.quote.totalCents, 1_980)
+  assertEquals(revised.quote.discount, { kind: "percent", basisPoints: 1_000 })
+})
+
+Deno.test("aceitar cria o pedido confirmado com esses preços e esse desconto, sem fila e sem prateleira", () => {
+  const sent = sendQuote({
+    customerId: "cliente-1",
+    lines: [
+      { productId: "suporte", quantity: 1, unitPriceCents: 333 },
+      { productId: "vaso", quantity: 1, unitPriceCents: 333 },
+    ],
+    reaisCents: null,
+    basisPoints: 1_000,
+    sentOn: "2026-11-01T12:00:00.000Z",
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  assertEquals(sent.quote.linesCents, 666)
+  assertEquals(sent.quote.discountCents, 67)
+  assertEquals(sent.quote.totalCents, 599)
+
+  const accepted = acceptQuote(sent.quote, {
+    quoteId: "orcamento-1",
+    acceptedOn: "2026-11-14T15:00:00.000Z",
+  })
+  if (!accepted.ok) throw new Error(accepted.message)
+
+  assertEquals(accepted.quote.status, "accepted")
+  assertEquals(accepted.quote.lines, [
+    { productId: "suporte", quantity: 1, unitPriceCents: 333 },
+    { productId: "vaso", quantity: 1, unitPriceCents: 333 },
+  ])
+  assertEquals(accepted.quote.discount, { kind: "percent", basisPoints: 1_000 })
+  assertEquals(accepted.quote.discountCents, 67)
+  assertEquals(accepted.quote.totalCents, 599)
+
+  assertEquals(accepted.order.status, "confirmed")
+  assertEquals(accepted.order.quoteId, "orcamento-1")
+  assertEquals(accepted.order.customerId, "cliente-1")
+  assertEquals(accepted.order.confirmedOn, "2026-11-14T15:00:00.000Z")
+  assertEquals(
+    accepted.order.lines.map((line) => ({
+      productId: line.productId,
+      quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents,
+      sentToQueue: line.sentToQueue,
+      takenFromShelf: line.takenFromShelf,
+    })),
+    [
+      { productId: "suporte", quantity: 1, unitPriceCents: 333, sentToQueue: false, takenFromShelf: false },
+      { productId: "vaso", quantity: 1, unitPriceCents: 333, sentToQueue: false, takenFromShelf: false },
+    ],
+  )
+  assertEquals(accepted.order.discount, { kind: "percent", basisPoints: 1_000 })
+  assertEquals(accepted.order.linesCents, 666)
+  assertEquals(accepted.order.discountCents, 67)
+  assertEquals(accepted.order.totalCents, 599)
+  assertEquals(accepted.order.payments, [])
+  assertEquals(accepted.order.queue, [])
+  assertEquals(accepted.order.shelfMovements, [])
+})
+
+Deno.test("o orçamento não reserva peça", () => {
+  const shelf = [
+    { productId: "suporte", quantity: 0 },
+    { productId: "vaso", quantity: 2 },
+  ]
+  const sent = sendQuote({
+    customerId: "cliente-1",
+    lines: [{ productId: "suporte", quantity: 4, unitPriceCents: 1_500 }],
+    reaisCents: 100,
+    basisPoints: null,
+    sentOn: "2026-11-01T12:00:00.000Z",
+    shelf,
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  assertEquals(sent.shelf, [
+    { productId: "suporte", quantity: 0 },
+    { productId: "vaso", quantity: 2 },
+  ])
+
+  const revised = reviseQuote(sent.quote, {
+    lines: [{ productId: "suporte", quantity: 8, unitPriceCents: 1_500 }],
+    reaisCents: 0,
+    basisPoints: null,
+    asOf: "2026-11-02T12:00:00.000Z",
+    shelf: sent.shelf,
+  })
+  if (!revised.ok) throw new Error(revised.message)
+  assertEquals(revised.shelf, [
+    { productId: "suporte", quantity: 0 },
+    { productId: "vaso", quantity: 2 },
+  ])
+
+  const accepted = acceptQuote(revised.quote, {
+    quoteId: "orcamento-2",
+    acceptedOn: "2026-11-14T15:00:00.000Z",
+    shelf: revised.shelf,
+  })
+  if (!accepted.ok) throw new Error(accepted.message)
+  assertEquals(accepted.shelf, [
+    { productId: "suporte", quantity: 0 },
+    { productId: "vaso", quantity: 2 },
+  ])
+  assertEquals(accepted.order.shelfMovements, [])
+  assertEquals(accepted.order.lines[0]?.takenFromShelf, false)
+  assertEquals(accepted.order.lines[0]?.sentToQueue, false)
+  assertEquals(accepted.order.lines[0]?.quantity, 8)
+  assertEquals(accepted.order.totalCents, 12_000)
+})
+
+Deno.test("aceito ou recusado fica como foi enviado e não volta a ser editado", () => {
+  const sent = sendQuote({
+    customerId: "cliente-1",
+    lines: [{ productId: "suporte", quantity: 2, unitPriceCents: 333 }],
+    reaisCents: 50,
+    basisPoints: null,
+    sentOn: "2026-11-01T12:00:00.000Z",
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  assertEquals(sent.quote.linesCents, 666)
+  assertEquals(sent.quote.discountCents, 50)
+  assertEquals(sent.quote.totalCents, 616)
+
+  const accepted = acceptQuote(sent.quote, {
+    quoteId: "orcamento-3",
+    acceptedOn: "2026-11-14T15:00:00.000Z",
+  })
+  if (!accepted.ok) throw new Error(accepted.message)
+  assertEquals(
+    reviseQuote(accepted.quote, {
+      lines: [{ productId: "vaso", quantity: 1, unitPriceCents: 100 }],
+      reaisCents: 0,
+      basisPoints: null,
+      asOf: "2026-11-14T16:00:00.000Z",
+    }),
+    { ok: false, message: "Esse orçamento já foi aceito ou recusado." },
+  )
+  assertEquals(accepted.quote.status, "accepted")
+  assertEquals(accepted.quote.lines, [{ productId: "suporte", quantity: 2, unitPriceCents: 333 }])
+  assertEquals(accepted.quote.discountCents, 50)
+  assertEquals(accepted.quote.totalCents, 616)
+
+  const rejected = rejectQuote(sent.quote)
+  if (!rejected.ok) throw new Error(rejected.message)
+  assertEquals(rejected.quote.status, "rejected")
+  assertEquals(rejected.quote.lines, [{ productId: "suporte", quantity: 2, unitPriceCents: 333 }])
+  assertEquals(rejected.quote.discount, { kind: "reais", cents: 50 })
+  assertEquals(rejected.quote.discountCents, 50)
+  assertEquals(rejected.quote.totalCents, 616)
+  assertEquals(
+    reviseQuote(rejected.quote, {
+      lines: [{ productId: "vaso", quantity: 9, unitPriceCents: 100 }],
+      reaisCents: null,
+      basisPoints: 1_000,
+      asOf: "2026-11-20T12:00:00.000Z",
+    }),
+    { ok: false, message: "Esse orçamento já foi aceito ou recusado." },
+  )
+  assertEquals(
+    acceptQuote(rejected.quote, { quoteId: "orcamento-4", acceptedOn: "2026-11-20T12:00:00.000Z" }),
+    { ok: false, message: "Esse orçamento já foi aceito ou recusado." },
+  )
+  assertEquals(rejectQuote(accepted.quote), {
+    ok: false,
+    message: "Esse orçamento já foi aceito ou recusado.",
+  })
+})
+
+Deno.test("o orçamento aguardando não vence sozinho", () => {
+  const sent = sendQuote({
+    customerId: "cliente-1",
+    lines: [{ productId: "suporte", quantity: 1, unitPriceCents: 2_927 }],
+    reaisCents: 0,
+    basisPoints: null,
+    sentOn: "2020-01-01T00:00:00.000Z",
+  })
+  if (!sent.ok) throw new Error(sent.message)
+
+  const revised = reviseQuote(sent.quote, {
+    lines: [{ productId: "suporte", quantity: 1, unitPriceCents: 3_100 }],
+    reaisCents: 0,
+    basisPoints: null,
+    asOf: "2026-11-14T12:00:00.000Z",
+  })
+  if (!revised.ok) throw new Error(revised.message)
+  assertEquals(revised.quote.status, "waiting")
+  assertEquals(revised.quote.sentOn, "2020-01-01T00:00:00.000Z")
+  assertEquals(revised.quote.lines, [{ productId: "suporte", quantity: 1, unitPriceCents: 3_100 }])
+  assertEquals(revised.quote.totalCents, 3_100)
+})
+
 Deno.test("a última venda é o pedido confirmado mais recente que não foi cancelado", () => {
   assertEquals(
     lastSale([
@@ -914,6 +1167,148 @@ Deno.test("a última venda é o pedido confirmado mais recente que não foi canc
     { id: "mesmo-dia", confirmedOn: "2026-11-10T15:00:00.000Z" },
   )
   assertEquals(lastSale([{ id: "rascunho", status: "draft", confirmedOn: null }]), null)
+})
+
+Deno.test("o rascunho não recebe pagamento", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+
+  assertEquals(recordPayment(draft.order, { method: "pix", amountCents: 400 }), {
+    ok: false,
+    message: "O rascunho não recebe pagamento.",
+  })
+  assertEquals(draft.order.payments, [])
+})
+
+Deno.test("a entrada é um pagamento menor e o saldo desconta cada meio", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  // Total depois do desconto: 1.500. Entrada de 400 no pix e 100 em dinheiro.
+  assertEquals(confirmed.order.totalCents, 1_500)
+
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+
+  assertEquals(cash.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+  ])
+  assertEquals(receivedCents(cash.order.payments), 500)
+  assertEquals(orderBalanceCents(cash.order), 1_000)
+})
+
+Deno.test("preço ou desconto não deixam o total menor do que já foi pago", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+
+  const recusa = {
+    ok: false as const,
+    message: "O total não pode ficar menor do que já foi pago.",
+  }
+  // Preço de 400, sem desconto: total 400, já pago 500.
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [{ ...suporte, unitPriceCents: 400 }],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+      status: "confirmed",
+      confirmedOn: cash.order.confirmedOn,
+      payments: cash.order.payments,
+    }),
+    recusa,
+  )
+  // Desconto de 1.600 sobre 2.000: total 400, já pago 500.
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [{ ...suporte, unitPriceCents: 2_000 }],
+      reaisCents: 1_600,
+      basisPoints: null,
+      existing: [],
+      status: "confirmed",
+      confirmedOn: cash.order.confirmedOn,
+      payments: cash.order.payments,
+    }),
+    recusa,
+  )
+
+  const cobre = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 500 }],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+    status: "confirmed",
+    confirmedOn: cash.order.confirmedOn,
+    payments: cash.order.payments,
+  })
+  if (!cobre.ok) throw new Error(cobre.message)
+  assertEquals(cobre.order.totalCents, 500)
+  assertEquals(orderBalanceCents(cobre.order), 0)
+  assertEquals(cobre.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+  ])
+})
+
+Deno.test("pagamento negativo reduz o recebido e aumenta o saldo", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+  assertEquals(receivedCents(cash.order.payments), 500)
+  assertEquals(orderBalanceCents(cash.order), 1_000)
+
+  const refund = recordPayment(cash.order, { method: "card", amountCents: -150 })
+  if (!refund.ok) throw new Error(refund.message)
+  // 500 de recebido menos 150 de devolução no cartão.
+  assertEquals(refund.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+    { method: "card", amountCents: -150 },
+  ])
+  assertEquals(receivedCents(refund.order.payments), 350)
+  assertEquals(orderBalanceCents(refund.order), 1_150)
 })
 
 Deno.test("um ajuste com motivo soma peças na prateleira de um produto à venda", () => {

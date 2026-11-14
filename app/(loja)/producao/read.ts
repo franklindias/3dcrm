@@ -1,3 +1,4 @@
+import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import {
@@ -45,6 +46,7 @@ export type QueueLine = {
   grams: GramField[]
   packagingLabel: string
   attempts: AttemptView[]
+  files: { id: number; name: string }[]
 }
 
 export type ShelfProduct = {
@@ -213,6 +215,7 @@ export async function readProduction(): Promise<{
     { data: attempts, error: attemptError },
     { data: replenishmentAttempts, error: replenishmentAttemptError },
     { data: printers, error: printerError },
+    fileLinks,
   ] = await Promise.all([
     productIds.length === 0
       ? Promise.resolve({ data: [], error: null })
@@ -230,9 +233,10 @@ export async function readProduction(): Promise<{
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("production_attempts").select("replenishment_id, printer_id, grams, created_at").in("replenishment_id", replenishmentIds),
     supabase.from("printers").select("id, watts, purchase_price_centavos").order("id", { ascending: true }),
+    readProductFileLinks(productIds),
   ])
 
-  if (productError || filamentError || packagingError || attemptError || replenishmentAttemptError || printerError) {
+  if (productError || filamentError || packagingError || attemptError || replenishmentAttemptError || printerError || fileLinks.error) {
     return failedRead
   }
 
@@ -373,6 +377,7 @@ export async function readProduction(): Promise<{
       grams,
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByLine.get(id) ?? [],
+      files: fileLinks.links[String(productId)] ?? [],
     })
   }
 
@@ -399,6 +404,7 @@ export async function readProduction(): Promise<{
       grams,
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByReplenishment.get(id) ?? [],
+      files: fileLinks.links[String(productId)] ?? [],
     })
   }
 

@@ -4,10 +4,14 @@
 
 **Blocked by:** 09 Pedido confirmado
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] O rascunho não recebe pagamento
-- [ ] Dá para lançar mais de um pagamento, cada um com seu meio
-- [ ] O saldo mostrado é o total depois do desconto menos os pagamentos
-- [ ] Preço ou desconto não deixam o total menor do que já foi pago
-- [ ] Um pagamento negativo reduz o recebido e aumenta o saldo
+- [x] O rascunho não recebe pagamento
+- [x] Dá para lançar mais de um pagamento, cada um com seu meio
+- [x] O saldo mostrado é o total depois do desconto menos os pagamentos
+- [x] Preço ou desconto não deixam o total menor do que já foi pago
+- [x] Um pagamento negativo reduz o recebido e aumenta o saldo
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `a18d763`. A migration `20261114070338_pagamento.sql` e a função `orders` já estão no projeto hospedado.
