@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Spec: operação da loja
 
@@ -117,3 +117,7 @@ Nota fiscal, boleto, marketplace, leitura de G-code, resina, segunda loja, segun
 O vocabulário está no glossário. As fatias de construção estão no PRD. Esta spec cobre o comportamento. Os tickets é que quebram as fatias.
 
 O corte de teste é um só, o módulo de domínio. Se esse corte não servir, a spec precisa ser ajustada antes dos tickets.
+
+## Comments
+
+Implementada em `integration/operacao-da-loja`. A ponta com a revisão é `e4e18c4`. A sincronização agendada da Zernio recusa a chamada enquanto faltarem `ZERNIO_SYNC_SECRET` na função e `project_url` e `zernio_sync_secret` no Vault.
