@@ -2,9 +2,11 @@ import { cache } from "react"
 import { readCatalog } from "@/app/(loja)/produtos/read"
 import { parseReaisToCents } from "@/lib/money"
 import {
+  keptOrderLine,
   lastSale,
   orderBalanceCents,
   priceOrder,
+  productsForNewSale,
   receivedCents,
   type PaymentMethod,
   type SaleRecord,
@@ -26,6 +28,9 @@ export type OrderItemView = {
   unitPriceCents: number
   sentToQueue: boolean
   takenFromShelf: boolean
+  availability: "for_sale" | "made_to_order"
+  shelfQuantity: number
+  productionStatus: "waiting" | "printing" | "ready" | null
 }
 
 export type PaymentView = {
@@ -36,7 +41,7 @@ export type PaymentView = {
 
 export type OrderView = {
   id: number
-  status: "draft" | "confirmed" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled"
   customerId: string
   customerName: string
   lines: OrderItemView[]
@@ -77,7 +82,7 @@ function embeddedName(value: unknown): string {
 }
 
 function saleStatus(status: string): SaleRecord["status"] {
-  if (status === "confirmed" || status === "canceled" || status === "draft") return status
+  if (status === "confirmed" || status === "canceled" || status === "draft" || status === "ready") return status
   return "draft"
 }
 
@@ -106,13 +111,16 @@ export const readOrderProducts = cache(async (): Promise<{ products: OrderProduc
     return { products: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
   }
 
-  const products = [...forSale.items, ...madeToOrder.items]
-    .map((item) => ({
+  const products = productsForNewSale(
+    [...forSale.items, ...madeToOrder.items].map((item) => ({
       id: item.id,
       name: item.name,
       baseCents: item.base ? parseReaisToCents(item.base) : null,
       staleCost: item.staleCost,
-    }))
+      archived: item.archived,
+    })),
+  )
+    .map(({ archived: _archived, ...item }) => item)
     .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id - right.id)
 
   return { products, error: null }
@@ -137,8 +145,32 @@ type LineRow = {
   unit_price_cents: number | string
   sent_to_queue: boolean
   taken_from_shelf: boolean
+  production_status: "waiting" | "printing" | "ready" | null
   position: number
+  product_name: string | null
   products: unknown
+}
+
+function productFacts(value: unknown): {
+  name: string
+  availability: "for_sale" | "made_to_order"
+  shelfQuantity: number
+} {
+  const row = Array.isArray(value) ? value[0] : value
+  if (!row || typeof row !== "object") {
+    return { name: "Produto", availability: "for_sale", shelfQuantity: 0 }
+  }
+  const record = row as { name?: unknown; availability?: unknown; shelf_stock?: unknown }
+  const name = typeof record.name === "string" && record.name.trim() ? record.name : "Produto"
+  const shelfValue = Array.isArray(record.shelf_stock) ? record.shelf_stock[0] : record.shelf_stock
+  const rawQuantity = shelfValue && typeof shelfValue === "object" && "quantity" in shelfValue
+    ? Number((shelfValue as { quantity?: unknown }).quantity)
+    : 0
+  return {
+    name,
+    availability: record.availability === "made_to_order" ? "made_to_order" : "for_sale",
+    shelfQuantity: Number.isSafeInteger(rawQuantity) && rawQuantity > 0 ? rawQuantity : 0,
+  }
 }
 
 function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
@@ -148,15 +180,29 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
   const discountKind = row.discount_kind === "percent" ? "percent" : "reais"
   const reaisCents = discountKind === "reais" ? asInt(row.discount_cents) : null
   const basisPoints = discountKind === "percent" ? asInt(row.discount_bps) : null
-  const viewLines = lines.map((line) => ({
-    id: Number(line.id),
-    productId: Number(line.product_id),
-    productName: embeddedName(line.products),
-    quantity: Number(line.quantity),
-    unitPriceCents: Number(line.unit_price_cents),
-    sentToQueue: line.sent_to_queue,
-    takenFromShelf: line.taken_from_shelf,
-  }))
+  const viewLines = lines.map((line) => {
+    const facts = productFacts(line.products)
+    const unitPriceCents = Number(line.unit_price_cents)
+    const storedName = typeof line.product_name === "string" && line.product_name.trim()
+      ? line.product_name
+      : facts.name
+    const kept = keptOrderLine(
+      { productName: storedName, unitPriceCents },
+      { name: facts.name, unitPriceCents, archived: false },
+    )
+    return {
+      id: Number(line.id),
+      productId: Number(line.product_id),
+      productName: kept.productName,
+      quantity: Number(line.quantity),
+      unitPriceCents: kept.unitPriceCents,
+      sentToQueue: line.sent_to_queue,
+      takenFromShelf: line.taken_from_shelf,
+      availability: facts.availability,
+      shelfQuantity: facts.shelfQuantity,
+      productionStatus: line.production_status ?? null,
+    }
+  })
   const priced = priceOrder({
     lines: viewLines,
     reaisCents,
@@ -188,7 +234,7 @@ async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error:
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("order_items")
-    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, position, products(name)")
+    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, position, product_name, products(name, availability, shelf_stock(quantity))")
     .in("order_id", orderIds)
     .order("position", { ascending: true })
 

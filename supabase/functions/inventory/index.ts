@@ -2,12 +2,15 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.1
 import { z } from "npm:zod@3.25.76"
 import {
   adjustFilament,
+  adjustShelf,
   adjustSku,
+  archiveProduct,
   purchaseSku,
   recordFilamentPurchase,
   setSkuMinimum,
   type FilamentLot,
   type FilamentStock,
+  type ShelfAvailability,
   type Sku,
 } from "../_shared/domain.ts"
 
@@ -23,6 +26,15 @@ const knownErrors = [
   "Confira tipo, cor, data, gramas e valor.",
   "Confira tipo, cor, gramas e motivo.",
   "Não foi possível ler os parâmetros da loja.",
+  "Informe quantas peças entram ou saem.",
+  "Produto sob encomenda não tem prateleira.",
+  "A prateleira não cobre essa saída.",
+  "A prateleira precisa estar em zero para arquivar.",
+  "Esse produto está arquivado.",
+  "Escolha um produto da loja.",
+  "Confira a quantidade e o motivo.",
+  "Não foi possível ajustar a prateleira.",
+  "Não foi possível arquivar o produto.",
 ]
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate)
@@ -65,7 +77,27 @@ const skuMinimum = z.object({
   minimum: z.number().int().nonnegative(),
 })
 
-const requestBody = z.union([filamentPurchase, filamentAdjustment, skuPurchase, skuAdjustment, skuMinimum])
+const shelfAdjustment = z.object({
+  action: z.literal("adjust_shelf"),
+  productId: z.number().int().positive(),
+  delta: z.number().int().refine((value) => value !== 0),
+  reason: z.string().trim().min(1).max(280),
+})
+
+const productArchive = z.object({
+  action: z.literal("archive_product"),
+  productId: z.number().int().positive(),
+})
+
+const requestBody = z.union([
+  filamentPurchase,
+  filamentAdjustment,
+  skuPurchase,
+  skuAdjustment,
+  skuMinimum,
+  shelfAdjustment,
+  productArchive,
+])
 
 type DbError = { code?: string; message: string }
 
@@ -308,6 +340,86 @@ async function adjustSupply(
   return json({ ok: true })
 }
 
+function availabilityOf(value: string): ShelfAvailability | null {
+  if (value === "for_sale" || value === "made_to_order") return value
+  return null
+}
+
+async function adjustShelfStock(
+  supabase: SupabaseClient,
+  command: { productId: number; delta: number; reason: string },
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, availability, archived_at")
+    .eq("id", command.productId)
+    .maybeSingle()
+
+  if (error || !data) return json({ error: "Escolha um produto da loja." }, 400)
+  if (data.archived_at) return json({ error: "Esse produto está arquivado." }, 400)
+  const availability = availabilityOf(String(data.availability))
+  if (!availability) return json({ error: "Escolha um produto da loja." }, 400)
+
+  const { data: shelf, error: shelfError } = await supabase
+    .from("shelf_stock")
+    .select("quantity")
+    .eq("product_id", command.productId)
+    .maybeSingle()
+
+  if (shelfError) return json({ error: "Não foi possível ajustar a prateleira." }, 400)
+
+  const decision = adjustShelf(
+    {
+      productId: String(command.productId),
+      availability,
+      quantity: shelf?.quantity == null ? 0 : Number(shelf.quantity),
+    },
+    { delta: command.delta, reason: command.reason },
+  )
+  if (!decision.ok) return json({ error: decision.message }, 400)
+
+  const { data: saved, error: writeError } = await supabase.rpc("adjust_shelf", {
+    p_product_id: command.productId,
+    p_delta: command.delta,
+    p_reason: command.reason,
+  })
+  if (writeError) return json({ error: publicMessage(writeError.message, "Não foi possível ajustar a prateleira.") }, 400)
+  return json({ quantity: saved })
+}
+
+async function archiveShelfProduct(
+  supabase: SupabaseClient,
+  productId: number,
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, availability")
+    .eq("id", productId)
+    .maybeSingle()
+
+  if (error || !data) return json({ error: "Escolha um produto da loja." }, 400)
+  const availability = availabilityOf(String(data.availability))
+  if (!availability) return json({ error: "Escolha um produto da loja." }, 400)
+
+  const { data: shelf, error: shelfError } = await supabase
+    .from("shelf_stock")
+    .select("quantity")
+    .eq("product_id", productId)
+    .maybeSingle()
+
+  if (shelfError) return json({ error: "Não foi possível arquivar o produto." }, 400)
+
+  const decision = archiveProduct({
+    availability,
+    quantity: shelf?.quantity == null ? 0 : Number(shelf.quantity),
+  })
+  if (!decision.ok) return json({ error: decision.message }, 400)
+
+  const { error: writeError } = await supabase.rpc("archive_product", { p_product_id: productId })
+  if (writeError) return json({ error: publicMessage(writeError.message, "Não foi possível arquivar o produto.") }, 400)
+  return json({ archived: true })
+}
+
 async function saveMinimum(
   supabase: SupabaseClient,
   command: { skuId: number; minimum: number },
@@ -355,6 +467,8 @@ Deno.serve(async (req) => {
   const parsed = requestBody.safeParse(payload)
   if (!parsed.success) {
     const action = payload && typeof payload === "object" && "action" in payload ? payload.action : ""
+    if (action === "adjust_shelf") return json({ error: "Confira a quantidade e o motivo." }, 400)
+    if (action === "archive_product") return json({ error: "Não foi possível arquivar o produto." }, 400)
     if (action === "purchase" && payload && typeof payload === "object" && "name" in payload) {
       return json({ ok: false, error: "invalid_body" })
     }
@@ -369,6 +483,8 @@ Deno.serve(async (req) => {
   }
 
   try {
+    if (parsed.data.action === "adjust_shelf") return await adjustShelfStock(supabase, parsed.data)
+    if (parsed.data.action === "archive_product") return await archiveShelfProduct(supabase, parsed.data.productId)
     if ("grams" in parsed.data) return await buyFilament(supabase, parsed.data)
     if ("gramsDelta" in parsed.data) return await changeFilament(supabase, parsed.data)
     if ("name" in parsed.data) return await purchaseSupply(supabase, parsed.data)

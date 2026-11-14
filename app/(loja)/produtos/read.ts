@@ -12,6 +12,7 @@ export type CatalogItem = {
   suggested: string | null
   base: string | null
   staleCost: string | null
+  archived: boolean
 }
 
 export type Choice = {
@@ -60,6 +61,8 @@ export type ProductDraft = {
   printers: Choice[]
   skus: Choice[]
   files: ProductFileItem[]
+  shelfQuantity: number
+  archived: boolean
 }
 
 const memoryFields = [
@@ -191,7 +194,7 @@ export async function readCatalog(availability: Availability): Promise<{ items: 
   const [productsResult, settingsResult, printersResult, filamentsResult, skusResult] = await Promise.all([
     supabase
       .from("products")
-      .select("id, name, suggested_cents, base_cents, printer_id, quote_inputs")
+      .select("id, name, suggested_cents, base_cents, printer_id, quote_inputs, archived_at")
       .eq("availability", availability)
       .order("name", { ascending: true })
       .order("id", { ascending: true }),
@@ -220,6 +223,7 @@ export async function readCatalog(availability: Availability): Promise<{ items: 
       suggested: money(suggestedCents),
       base: money(asInt(row.base_cents)),
       staleCost: costMark(row.quote_inputs, suggestedCents, asInt(row.printer_id), live),
+      archived: row.archived_at != null,
     }
   })
   return { items, error: null }
@@ -239,6 +243,7 @@ type ProductRow = {
   base_cents: number | string | null
   quote_memory: unknown
   quote_inputs: unknown
+  archived_at: string | null
 }
 
 export const readProductDraft = cache(async function readProductDraft(productId: number | null): Promise<
@@ -250,7 +255,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     : supabase
         .from("products")
         .select(
-          "id, name, availability, print_minutes, printer_id, handling_minutes, failure_rate, profit_rate, tax_rate, suggested_cents, base_cents, quote_memory, quote_inputs",
+          "id, name, availability, print_minutes, printer_id, handling_minutes, failure_rate, profit_rate, tax_rate, suggested_cents, base_cents, quote_memory, quote_inputs, archived_at",
         )
         .eq("id", productId)
         .maybeSingle()
@@ -263,7 +268,11 @@ export const readProductDraft = cache(async function readProductDraft(productId:
         .eq("product_id", productId)
         .order("id", { ascending: true })
 
-  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, averagesResult, filesResult] =
+  const shelfQuery = productId == null
+    ? Promise.resolve({ data: null, error: null })
+    : supabase.from("shelf_stock").select("quantity").eq("product_id", productId).maybeSingle()
+
+  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, averagesResult, filesResult, shelfResult] =
     await Promise.all([
       supabase
         .from("shop_settings")
@@ -291,6 +300,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
             .order("position", { ascending: true }),
       supabase.from("filaments").select("type, color, average_cents_per_kg"),
       filesQuery,
+      shelfQuery,
     ])
 
   if (
@@ -301,7 +311,8 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     filamentsResult.error ||
     packagingResult.error ||
     averagesResult.error ||
-    filesResult.error
+    filesResult.error ||
+    shelfResult.error
   ) {
     return { draft: null, error: "Não foi possível abrir o produto. Recarregue a página." }
   }
@@ -374,6 +385,8 @@ export const readProductDraft = cache(async function readProductDraft(productId:
         : null,
       printers,
       skus,
+      shelfQuantity: asInt(shelfResult.data?.quantity) ?? 0,
+      archived: product?.archived_at != null,
       files: (filesResult.data ?? []).flatMap((row) => {
         const id = asInt(row.id)
         const size = asInt(row.byte_size)

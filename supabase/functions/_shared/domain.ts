@@ -573,6 +573,127 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {}
 }
 
+export type ShelfAvailability = "for_sale" | "made_to_order"
+
+export type ShelfStock = {
+  productId: string
+  availability: ShelfAvailability
+  quantity: number
+}
+
+export function adjustShelf(
+  stock: ShelfStock,
+  input: { delta: number; reason: string },
+): { ok: true; quantity: number } | { ok: false; message: string } {
+  if (stock.availability !== "for_sale") {
+    return { ok: false, message: "Produto sob encomenda não tem prateleira." }
+  }
+  const reason = input.reason.trim()
+  if (!reason) return { ok: false, message: "Informe o motivo do ajuste." }
+  if (!Number.isSafeInteger(input.delta) || input.delta === 0) {
+    return { ok: false, message: "Informe quantas peças entram ou saem." }
+  }
+  const quantity = stock.quantity + input.delta
+  if (!Number.isSafeInteger(quantity) || quantity < 0) {
+    return { ok: false, message: "A prateleira não cobre essa saída." }
+  }
+  return { ok: true, quantity }
+}
+
+export type ShelfLine = {
+  id: string
+  productId: string
+  productName: string
+  unitPriceCents: number
+  quantity: number
+  availability: ShelfAvailability
+  takenFromShelf: boolean
+  sentToQueue: boolean
+}
+
+export type ShelfOrder = {
+  status: "draft" | "confirmed" | "ready" | "canceled"
+  lines: ShelfLine[]
+}
+
+export type ShelfBalance = {
+  productId: string
+  quantity: number
+}
+
+export type ShelfTake =
+  | { ok: true; order: ShelfOrder; shelves: ShelfBalance[] }
+  | { ok: false; message: string; order: ShelfOrder; shelves: ShelfBalance[] }
+
+function copyShelfOrder(order: ShelfOrder, shelves: readonly ShelfBalance[]): { order: ShelfOrder; shelves: ShelfBalance[] } {
+  return {
+    order: {
+      status: order.status,
+      lines: order.lines.map((line) => ({ ...line })),
+    },
+    shelves: shelves.map((shelf) => ({ ...shelf })),
+  }
+}
+
+export function takeLineFromShelf(input: {
+  order: ShelfOrder
+  lineId: string
+  shelves: readonly ShelfBalance[]
+}): ShelfTake {
+  const unchanged = copyShelfOrder(input.order, input.shelves)
+  if (input.order.status === "draft") {
+    return { ok: false, message: "O rascunho não mexe na prateleira.", ...unchanged }
+  }
+  if (input.order.status === "ready") {
+    return { ok: false, message: "Esse pedido já está pronto.", ...unchanged }
+  }
+  if (input.order.status !== "confirmed") {
+    return { ok: false, message: "Esse pedido não está confirmado.", ...unchanged }
+  }
+
+  const line = unchanged.order.lines.find((item) => item.id === input.lineId)
+  if (!line) return { ok: false, message: "Essa linha não está no pedido.", ...unchanged }
+  if (line.takenFromShelf || line.sentToQueue) {
+    return { ok: false, message: "Essa linha já foi enviada ou saiu da prateleira.", ...unchanged }
+  }
+  if (line.availability !== "for_sale") {
+    return { ok: false, message: "Produto sob encomenda não tem prateleira.", ...unchanged }
+  }
+
+  const shelf = unchanged.shelves.find((item) => item.productId === line.productId)
+  if (!shelf || shelf.quantity < line.quantity) {
+    return { ok: false, message: "A prateleira não cobre a quantidade da linha.", ...unchanged }
+  }
+
+  shelf.quantity -= line.quantity
+  line.takenFromShelf = true
+  line.sentToQueue = false
+  const everyLineFromShelf = unchanged.order.lines.every((item) => item.takenFromShelf)
+  if (everyLineFromShelf) unchanged.order.status = "ready"
+  return { ok: true, ...unchanged }
+}
+
+export function archiveProduct(input: {
+  availability: ShelfAvailability
+  quantity: number
+}): { ok: true } | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity !== 0) {
+    return { ok: false, message: "A prateleira precisa estar em zero para arquivar." }
+  }
+  return { ok: true }
+}
+
+export function productsForNewSale<T extends { archived: boolean }>(products: readonly T[]): T[] {
+  return products.filter((product) => !product.archived)
+}
+
+export function keptOrderLine(
+  line: { productName: string; unitPriceCents: number },
+  _product: { name: string; unitPriceCents: number; archived: boolean },
+): { productName: string; unitPriceCents: number } {
+  return { productName: line.productName, unitPriceCents: line.unitPriceCents }
+}
+
 const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
 const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
@@ -641,7 +762,7 @@ export type OrderDecision =
 
 export type SaleRecord = {
   id: string
-  status: "draft" | "confirmed" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled"
   confirmedOn: string | null
 }
 
@@ -884,7 +1005,7 @@ export function lastSale(
 ): { id: string; confirmedOn: string } | null {
   let best: { id: string; confirmedOn: string } | null = null
   for (const order of orders) {
-    if (order.status !== "confirmed") continue
+    if (order.status !== "confirmed" && order.status !== "ready") continue
     const confirmedOn = order.confirmedOn?.trim() ?? ""
     if (!confirmedOn) continue
     if (best == null || confirmedOn > best.confirmedOn) {
@@ -922,4 +1043,283 @@ function productFileExtension(name: string): string {
   const dot = base.lastIndexOf(".")
   if (dot <= 0 || dot === base.length - 1) return ""
   return base.slice(dot + 1).toLocaleLowerCase("pt-BR")
+}
+
+export type ProductionStatus = "waiting" | "printing" | "ready"
+
+export type FilamentGrams = {
+  type: string
+  color: string
+  grams: number
+}
+
+export type PackagingNeed = {
+  skuId: string
+  quantity: number
+}
+
+export type ProductionAttempt = {
+  printerId: string
+  grams: FilamentGrams[]
+}
+
+export type ProductionLine = {
+  id: string
+  orderId: string
+  orderConfirmed: boolean
+  quantity: number
+  unitPriceCents: number
+  status: ProductionStatus | null
+  takenFromShelf: boolean
+  printerId: string | null
+  attempts: ProductionAttempt[]
+  stockPosted: boolean
+}
+
+export type ProductionStock = {
+  type: string
+  color: string
+  grams: number
+}
+
+export type ProductionSku = {
+  id: string
+  quantity: number
+}
+
+export type ProductionClose =
+  | {
+    ok: true
+    line: ProductionLine
+    stock: ProductionStock[]
+    skus: ProductionSku[]
+    warnings: string[]
+    deducted: boolean
+  }
+  | { ok: false; message: string }
+
+const CHOOSE_LINE = "Escolha ao menos uma linha."
+const CONFIRM_BEFORE_QUEUE = "Confirme o pedido antes de enviar para a fila."
+const ALREADY_QUEUED = "Essa linha já está na fila."
+const ALREADY_ON_SHELF = "Essa linha saiu da prateleira."
+const NEED_WAITING = "A linha precisa estar aguardando."
+const NEED_PRINTING = "A linha precisa estar produzindo."
+const CHOOSE_PRINTER = "Escolha a impressora."
+const GRAMS_REQUIRED = "Informe os gramas."
+const PACKAGING_SHORT = "A embalagem não cobre a quantidade."
+
+export function orderReady(
+  lines: readonly { status: ProductionStatus | null; takenFromShelf: boolean }[],
+): boolean {
+  if (lines.length === 0) return false
+  return lines.every((line) => line.takenFromShelf || line.status === "ready")
+}
+
+export function enqueueProduction(
+  lines: readonly ProductionLine[],
+): { ok: true; lines: ProductionLine[] } | { ok: false; message: string } {
+  if (lines.length === 0) return { ok: false, message: CHOOSE_LINE }
+
+  const seen = new Set<string>()
+  const queued: ProductionLine[] = []
+  for (const line of lines) {
+    if (seen.has(line.id)) return { ok: false, message: ALREADY_QUEUED }
+    seen.add(line.id)
+    if (!line.orderConfirmed) return { ok: false, message: CONFIRM_BEFORE_QUEUE }
+    if (line.takenFromShelf) return { ok: false, message: ALREADY_ON_SHELF }
+    if (line.status != null || line.stockPosted) return { ok: false, message: ALREADY_QUEUED }
+    queued.push({
+      ...line,
+      status: "waiting",
+      printerId: null,
+      attempts: [...line.attempts],
+    })
+  }
+
+  return { ok: true, lines: queued }
+}
+
+export function startProduction(
+  line: ProductionLine,
+  printerId: string,
+): { ok: true; line: ProductionLine } | { ok: false; message: string } {
+  if (line.status !== "waiting") return { ok: false, message: NEED_WAITING }
+  const printer = printerId.trim()
+  if (!printer) return { ok: false, message: CHOOSE_PRINTER }
+
+  return {
+    ok: true,
+    line: {
+      ...line,
+      status: "printing",
+      printerId: printer,
+      attempts: line.attempts.map((attempt) => ({ ...attempt, grams: attempt.grams.map((item) => ({ ...item })) })),
+    },
+  }
+}
+
+export function suggestFilamentGrams(
+  composition: readonly { type: string; color: string; grams: number }[],
+  quantity: number,
+): FilamentGrams[] {
+  return composition.map((item) => ({
+    type: item.type,
+    color: item.color,
+    grams: item.grams * quantity,
+  }))
+}
+
+export function suggestPackaging(
+  composition: readonly { skuId: string; quantity: number }[],
+  quantity: number,
+): PackagingNeed[] {
+  return composition.map((item) => ({
+    skuId: item.skuId,
+    quantity: item.quantity * quantity,
+  }))
+}
+
+function copyLine(line: ProductionLine): ProductionLine {
+  return {
+    ...line,
+    attempts: line.attempts.map((attempt) => ({
+      printerId: attempt.printerId,
+      grams: attempt.grams.map((item) => ({ ...item })),
+    })),
+  }
+}
+
+function filamentKey(type: string, color: string): string {
+  return `${type.trim().toLocaleLowerCase("pt-BR")}\u0000${color.trim().toLocaleLowerCase("pt-BR")}`
+}
+
+function readGrams(grams: readonly FilamentGrams[]): FilamentGrams[] | null {
+  const seen = new Set<string>()
+  const next: FilamentGrams[] = []
+  for (const item of grams) {
+    const type = item.type.trim()
+    const color = item.color.trim()
+    if (!type || !color || !Number.isInteger(item.grams) || item.grams < 0) return null
+    const key = filamentKey(type, color)
+    if (seen.has(key)) return null
+    seen.add(key)
+    next.push({ type, color, grams: item.grams })
+  }
+  return next
+}
+
+function takeGrams(
+  stock: readonly ProductionStock[],
+  grams: readonly FilamentGrams[],
+): { stock: ProductionStock[]; warnings: string[] } {
+  const next = stock.map((item) => ({ ...item }))
+  const warnings: string[] = []
+  for (const item of grams) {
+    if (item.grams === 0) continue
+    const key = filamentKey(item.type, item.color)
+    const index = next.findIndex((row) => filamentKey(row.type, row.color) === key)
+    const current = index >= 0 ? next[index].grams : 0
+    const balance = current - item.grams
+    if (current < item.grams) {
+      warnings.push(`O saldo de ${item.type} ${item.color} não cobre ${item.grams} g. A baixa acontece mesmo assim.`)
+    }
+    if (index >= 0) next[index] = { ...next[index], grams: balance }
+    else next.push({ type: item.type, color: item.color, grams: balance })
+  }
+  return { stock: next, warnings }
+}
+
+function takePackaging(
+  skus: readonly ProductionSku[],
+  packaging: readonly PackagingNeed[],
+): { ok: true; skus: ProductionSku[] } | { ok: false; message: string } {
+  const next = skus.map((item) => ({ ...item }))
+  for (const item of packaging) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+      return { ok: false, message: PACKAGING_SHORT }
+    }
+    const index = next.findIndex((row) => row.id === item.skuId)
+    if (index < 0 || next[index].quantity < item.quantity) {
+      return { ok: false, message: PACKAGING_SHORT }
+    }
+    next[index] = { ...next[index], quantity: next[index].quantity - item.quantity }
+  }
+  return { ok: true, skus: next }
+}
+
+export function completeProduction(input: {
+  line: ProductionLine
+  grams: readonly FilamentGrams[]
+  packaging: readonly PackagingNeed[]
+  stock: readonly ProductionStock[]
+  skus: readonly ProductionSku[]
+}): ProductionClose {
+  if (input.line.stockPosted || input.line.status === "ready") {
+    return {
+      ok: true,
+      line: copyLine(input.line),
+      stock: input.stock.map((item) => ({ ...item })),
+      skus: input.skus.map((item) => ({ ...item })),
+      warnings: [],
+      deducted: false,
+    }
+  }
+  if (input.line.status !== "printing") return { ok: false, message: NEED_PRINTING }
+
+  const grams = readGrams(input.grams)
+  if (!grams) return { ok: false, message: GRAMS_REQUIRED }
+
+  const packaged = takePackaging(input.skus, input.packaging)
+  if (!packaged.ok) return packaged
+
+  const taken = takeGrams(input.stock, grams)
+  return {
+    ok: true,
+    line: { ...copyLine(input.line), status: "ready", stockPosted: true },
+    stock: taken.stock,
+    skus: packaged.skus,
+    warnings: taken.warnings,
+    deducted: true,
+  }
+}
+
+export function failProduction(input: {
+  line: ProductionLine
+  grams: readonly FilamentGrams[]
+  stock: readonly ProductionStock[]
+  skus: readonly ProductionSku[]
+}): ProductionClose {
+  if (input.line.status !== "printing") {
+    return {
+      ok: true,
+      line: copyLine(input.line),
+      stock: input.stock.map((item) => ({ ...item })),
+      skus: input.skus.map((item) => ({ ...item })),
+      warnings: [],
+      deducted: false,
+    }
+  }
+
+  const printerId = input.line.printerId?.trim() ?? ""
+  if (!printerId) return { ok: false, message: CHOOSE_PRINTER }
+
+  const grams = readGrams(input.grams)
+  if (!grams) return { ok: false, message: GRAMS_REQUIRED }
+
+  const taken = takeGrams(input.stock, grams)
+  const line = copyLine(input.line)
+  return {
+    ok: true,
+    line: {
+      ...line,
+      status: "waiting",
+      printerId: null,
+      stockPosted: false,
+      attempts: [...line.attempts, { printerId, grams }],
+    },
+    stock: taken.stock,
+    skus: input.skus.map((item) => ({ ...item })),
+    warnings: taken.warnings,
+    deducted: true,
+  }
 }
