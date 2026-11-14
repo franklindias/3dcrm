@@ -4,12 +4,16 @@
 
 **Blocked by:** 11 Pagamento, 12 Prateleira no pedido, 13 Fila de produção
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Entregue não altera prateleira, filamento nem insumo
-- [ ] Depois de entregue, preço, linhas e cancelamento não mudam
-- [ ] Cancelar uma linha atendida pelo estoque devolve a quantidade
-- [ ] Cancelar uma linha pronta para o cliente manda a quantidade para a prateleira
-- [ ] Filamento já consumido ou perdido no cancelamento continua baixado
-- [ ] Pagamento já lançado continua no pedido
-- [ ] Depois da entrega, um pagamento negativo e um ajuste com motivo registram a devolução da peça
+- [x] Entregue não altera prateleira, filamento nem insumo
+- [x] Depois de entregue, preço, linhas e cancelamento não mudam
+- [x] Cancelar uma linha atendida pelo estoque devolve a quantidade
+- [x] Cancelar uma linha pronta para o cliente manda a quantidade para a prateleira
+- [x] Filamento já consumido ou perdido no cancelamento continua baixado
+- [x] Pagamento já lançado continua no pedido
+- [x] Depois da entrega, um pagamento negativo e um ajuste com motivo registram a devolução da peça
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `3c2e00d`. A migração `20261114075150_entrega_cancelamento.sql` foi aplicada e a função `orders` foi publicada.
