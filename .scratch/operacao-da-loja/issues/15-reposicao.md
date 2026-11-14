@@ -4,10 +4,14 @@
 
 **Blocked by:** 13 Fila de produção
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A reposição aparece na fila com os mesmos estados da linha
-- [ ] Não pede cliente
-- [ ] Não mostra alerta de sem pagamento
-- [ ] Pronta, baixa filamento e embalagem e soma a prateleira
-- [ ] Falha não soma a prateleira
+- [x] A reposição aparece na fila com os mesmos estados da linha
+- [x] Não pede cliente
+- [x] Não mostra alerta de sem pagamento
+- [x] Pronta, baixa filamento e embalagem e soma a prateleira
+- [x] Falha não soma a prateleira
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `c433df2`. A migration `20261114072740_reposicao.sql` e a função `production` já estão no projeto hospedado.
