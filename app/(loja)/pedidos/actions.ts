@@ -237,3 +237,46 @@ export async function takeFromShelf(formData: FormData): Promise<void> {
   const ready = data && typeof data === "object" && "status" in data && data.status === "ready"
   redirect(`/pedidos/${orderId}?aviso=${ready ? "pronto" : "atendida"}`)
 }
+
+export async function deliverOrder(formData: FormData): Promise<void> {
+  const orderId = Number(String(formData.get("order_id") ?? ""))
+  if (!Number.isInteger(orderId) || orderId <= 0) redirect("/pedidos")
+
+  const { supabase, accessToken } = await requireSession()
+  const { error } = await supabase.functions.invoke("orders", {
+    body: { action: "deliver", orderId },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) {
+    const message = await invokeError(error, "Não foi possível entregar o pedido.")
+    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+  }
+
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${orderId}`)
+  redirect(`/pedidos/${orderId}?aviso=entregue`)
+}
+
+export async function cancelOrderLine(formData: FormData): Promise<void> {
+  const orderId = Number(String(formData.get("order_id") ?? ""))
+  const lineId = Number(String(formData.get("line_id") ?? ""))
+  if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(lineId) || lineId <= 0) {
+    redirect("/pedidos")
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const { error } = await supabase.functions.invoke("orders", {
+    body: { action: "cancel_line", orderId, lineId },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) {
+    const message = await invokeError(error, "Não foi possível cancelar a linha.")
+    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+  }
+
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${orderId}`)
+  revalidatePath("/producao")
+  revalidatePath("/produtos")
+  redirect(`/pedidos/${orderId}?aviso=cancelada`)
+}

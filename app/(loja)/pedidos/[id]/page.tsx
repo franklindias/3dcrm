@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import { OrderClose } from "@/app/(loja)/pedidos/order-close"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
 import { PaymentForm } from "@/app/(loja)/pedidos/payment-form"
 import { ShelfFulfillment } from "@/app/(loja)/pedidos/shelf-fulfillment"
@@ -22,6 +23,8 @@ const notices: Record<string, string> = {
   atendida: "Linha atendida pelo estoque",
   pronto: "Pedido pronto",
   enviada: "Linhas enviadas",
+  entregue: "Pedido entregue",
+  cancelada: "Linha cancelada",
 }
 
 const paymentLabel: Record<PaymentView["method"], string> = {
@@ -41,6 +44,7 @@ const statusLabel = {
   confirmed: "Confirmado",
   canceled: "Cancelado",
   ready: "Pronto",
+  delivered: "Entregue",
 } as const
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -73,6 +77,13 @@ export default async function Page({ params, searchParams }: PageProps) {
 
   const order = read.order
   const notice = aviso ? notices[aviso] : undefined
+  const openLines = order.lines.flatMap((line) =>
+    line.canceled ? [] : [{ status: line.productionStatus, takenFromShelf: line.takenFromShelf }],
+  )
+  const showReady = order.status !== "ready"
+    && order.status !== "delivered"
+    && order.status !== "canceled"
+    && orderReady(openLines)
 
   return (
     <article className="enter">
@@ -83,10 +94,7 @@ export default async function Page({ params, searchParams }: PageProps) {
         Pedido de {order.customerName}
       </h1>
       <p className="mt-3 text-sm text-muted">{statusLabel[order.status]}</p>
-      {order.status !== "ready" && orderReady(order.lines.map((line) => ({
-        status: line.productionStatus,
-        takenFromShelf: line.takenFromShelf,
-      }))) ? <p className="mt-2 text-sm text-ink">Pronto</p> : null}
+      {showReady ? <p className="mt-2 text-sm text-ink">Pronto</p> : null}
       {notice ? (
         <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
           {notice}
@@ -113,16 +121,30 @@ export default async function Page({ params, searchParams }: PageProps) {
           productId: String(line.productId),
           quantity: String(line.quantity),
           price: centsToReaisInput(line.unitPriceCents),
-          locked: line.sentToQueue || line.takenFromShelf,
+          locked: line.sentToQueue || line.takenFromShelf || line.canceled,
           fromShelf: line.takenFromShelf,
           productName: line.productName,
-          statusLabel: line.productionStatus ? productionLabel[line.productionStatus] : undefined,
+          statusLabel: line.canceled
+            ? "Cancelada"
+            : line.productionStatus
+            ? productionLabel[line.productionStatus]
+            : undefined,
         }))}
         filesByProduct={files.links}
         discountKind={order.discountKind}
         discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
         confirmable={order.status === "draft"}
         receivedCents={order.receivedCents}
+        sealed={order.status === "delivered" || order.status === "canceled"}
+      />
+      <OrderClose
+        orderId={order.id}
+        status={order.status}
+        lines={order.lines.map((line) => ({
+          id: line.id,
+          productName: line.productName,
+          canceled: line.canceled,
+        }))}
       />
       <ShelfFulfillment
         orderId={order.id}
@@ -135,17 +157,18 @@ export default async function Page({ params, searchParams }: PageProps) {
           shelfQuantity: line.shelfQuantity,
           takenFromShelf: line.takenFromShelf,
           sentToQueue: line.sentToQueue,
+          canceled: line.canceled,
         }))}
       />
       {order.status === "confirmed" ? (
         <SendOrderLines
           lineIds={order.lines.flatMap((line) =>
-            line.sentToQueue || line.takenFromShelf ? [] : [line.id],
+            line.sentToQueue || line.takenFromShelf || line.canceled ? [] : [line.id],
           )}
           returnTo={`/pedidos/${order.id}`}
         />
       ) : null}
-      {order.status === "confirmed" ? (
+      {order.status === "confirmed" || order.status === "ready" || order.status === "delivered" || order.status === "canceled" ? (
         <section className="mt-12 max-w-[720px]">
           <h2 className="text-base text-ink">Pagamento</h2>
           {order.payments.length === 0 ? (

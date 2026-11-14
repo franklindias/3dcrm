@@ -35,6 +35,8 @@ const knownErrors = [
   "Informe a quantidade da reposição.",
   "Escolha um produto da loja.",
   "Não foi possível produzir.",
+  "Esse pedido já foi entregue.",
+  "Essa linha já foi cancelada.",
 ]
 
 const gramsSchema = z.object({

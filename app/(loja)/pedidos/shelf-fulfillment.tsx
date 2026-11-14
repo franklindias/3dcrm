@@ -8,6 +8,7 @@ type ShelfLine = {
   shelfQuantity: number
   takenFromShelf: boolean
   sentToQueue: boolean
+  canceled: boolean
 }
 
 export function ShelfFulfillment({
@@ -16,7 +17,7 @@ export function ShelfFulfillment({
   lines,
 }: {
   orderId: number
-  status: "draft" | "confirmed" | "ready" | "canceled"
+  status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
   lines: ShelfLine[]
 }) {
   const stockLines = lines.filter((line) => line.availability === "for_sale")
@@ -41,7 +42,8 @@ export function ShelfFulfillment({
               Na prateleira <span className="font-mono tabular-nums text-ink">{pieces.format(line.shelfQuantity)}</span>
             </p>
             {line.takenFromShelf ? <p className="text-sm text-[#346538]">Atendida pelo estoque</p> : null}
-            {status === "confirmed" && !line.takenFromShelf && !line.sentToQueue ? (
+            {line.canceled ? <p className="text-sm text-muted">Cancelada</p> : null}
+            {status === "confirmed" && !line.takenFromShelf && !line.sentToQueue && !line.canceled ? (
               <form action={takeFromShelf}>
                 <input type="hidden" name="order_id" value={orderId} />
                 <input type="hidden" name="line_id" value={line.id} />

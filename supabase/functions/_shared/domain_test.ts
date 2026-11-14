@@ -6,6 +6,8 @@ import {
   adjustShelf,
   adjustSku,
   blockedConnections,
+  cancelOrderLine,
+  deliverOrder,
   acceptQuote,
   archiveProduct,
   confirmOrder,
@@ -1499,6 +1501,241 @@ Deno.test("produto arquivado sai da venda nova e o pedido antigo conserva nome e
       { name: "Suporte renomeado", unitPriceCents: 9_900, archived: true },
     ),
     { productName: "Suporte de câmera", unitPriceCents: 4_500 },
+  )
+})
+
+const estoqueParado = {
+  shelves: [{ productId: "suporte", quantity: 3 }],
+  filament: [{ type: "PLA", color: "branco", grams: 958 }],
+  packaging: [{ id: "saco", quantity: 4 }],
+}
+
+const linhaDoPedido = {
+  id: "linha-1",
+  productId: "suporte",
+  quantity: 2,
+  unitPriceCents: 4_500,
+  takenFromShelf: false,
+  productionStatus: "ready" as const,
+  canceled: false,
+  availability: "for_sale" as const,
+}
+
+Deno.test("entregue não altera prateleira, filamento nem embalagem", () => {
+  const result = deliverOrder({
+    order: {
+      status: "confirmed",
+      totalCents: 9_000,
+      lines: [linhaDoPedido],
+      payments: [{ method: "pix", amountCents: 9_000 }],
+    },
+    stock: estoqueParado,
+    deliveredOn: "2026-11-14T18:00:00.000Z",
+  })
+
+  assertEquals(result.ok, true)
+  if (!result.ok) return
+  assertEquals(result.order.status, "delivered")
+  assertEquals(result.order.lines, [linhaDoPedido])
+  assertEquals(result.order.totalCents, 9_000)
+  assertEquals(result.order.payments, [{ method: "pix", amountCents: 9_000 }])
+  assertEquals(result.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+  assertEquals(estoqueParado.shelves[0].quantity, 3)
+  assertEquals(estoqueParado.filament[0].grams, 958)
+  assertEquals(estoqueParado.packaging[0].quantity, 4)
+})
+
+Deno.test("depois de entregue, preço, linhas e cancelamento não mudam", () => {
+  const delivered = deliverOrder({
+    order: {
+      status: "ready",
+      totalCents: 9_000,
+      lines: [{ ...linhaDoPedido, takenFromShelf: true, productionStatus: null }],
+      payments: [{ method: "pix", amountCents: 4_000 }],
+    },
+    stock: estoqueParado,
+    deliveredOn: "2026-11-14T18:00:00.000Z",
+  })
+  if (!delivered.ok) throw new Error("entrega")
+  assertEquals(delivered.order.status, "delivered")
+  assertEquals(delivered.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(delivered.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(delivered.stock.packaging, [{ id: "saco", quantity: 4 }])
+
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [{ ...suporte, unitPriceCents: 1_000 }],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+      status: "delivered",
+      payments: delivered.order.payments,
+    }),
+    { ok: false, message: "Esse pedido já foi entregue." },
+  )
+
+  const canceled = cancelOrderLine({
+    order: delivered.order,
+    lineId: "linha-1",
+    stock: delivered.stock,
+  })
+  assertEquals(canceled.ok, false)
+  if (canceled.ok) return
+  assertEquals(canceled.message, "Esse pedido já foi entregue.")
+  assertEquals(delivered.order.lines[0].unitPriceCents, 4_500)
+  assertEquals(delivered.order.lines[0].quantity, 2)
+  assertEquals(delivered.order.totalCents, 9_000)
+  assertEquals(delivered.order.payments, [{ method: "pix", amountCents: 4_000 }])
+})
+
+Deno.test("cancelar uma linha atendida pelo estoque devolve a quantidade", () => {
+  const result = cancelOrderLine({
+    order: {
+      status: "ready",
+      totalCents: 9_000,
+      lines: [{ ...linhaDoPedido, takenFromShelf: true, productionStatus: null }],
+      payments: [{ method: "cash", amountCents: 1_000 }],
+    },
+    lineId: "linha-1",
+    stock: {
+      shelves: [{ productId: "suporte", quantity: 3 }],
+      filament: [{ type: "PLA", color: "branco", grams: 958 }],
+      packaging: [{ id: "saco", quantity: 4 }],
+    },
+  })
+
+  assertEquals(result.ok, true)
+  if (!result.ok) return
+  assertEquals(result.stock.shelves, [{ productId: "suporte", quantity: 5 }])
+  assertEquals(result.order.lines[0].canceled, true)
+  assertEquals(result.order.lines[0].takenFromShelf, true)
+  assertEquals(result.order.lines[0].quantity, 2)
+  assertEquals(result.order.lines[0].unitPriceCents, 4_500)
+  assertEquals(result.order.status, "canceled")
+  assertEquals(result.order.payments, [{ method: "cash", amountCents: 1_000 }])
+  assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+})
+
+Deno.test("cancelar uma linha pronta para o cliente manda a quantidade para a prateleira", () => {
+  const result = cancelOrderLine({
+    order: {
+      status: "confirmed",
+      totalCents: 9_000,
+      lines: [linhaDoPedido],
+      payments: [],
+    },
+    lineId: "linha-1",
+    stock: {
+      shelves: [{ productId: "suporte", quantity: 1 }],
+      filament: [{ type: "PLA", color: "branco", grams: 958 }],
+      packaging: [{ id: "saco", quantity: 4 }],
+    },
+  })
+
+  assertEquals(result.ok, true)
+  if (!result.ok) return
+  assertEquals(result.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(result.order.lines[0].canceled, true)
+  assertEquals(result.order.lines[0].takenFromShelf, false)
+  assertEquals(result.order.lines[0].productionStatus, "ready")
+  assertEquals(result.order.lines[0].quantity, 2)
+  assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+})
+
+Deno.test("filamento já consumido ou perdido no cancelamento continua baixado", () => {
+  const result = cancelOrderLine({
+    order: {
+      status: "confirmed",
+      totalCents: 4_500,
+      lines: [{
+        ...linhaDoPedido,
+        quantity: 1,
+        unitPriceCents: 4_500,
+        productionStatus: "waiting",
+        takenFromShelf: false,
+      }],
+      payments: [{ method: "pix", amountCents: 4_500 }],
+    },
+    lineId: "linha-1",
+    stock: {
+      shelves: [{ productId: "suporte", quantity: 3 }],
+      filament: [{ type: "PLA", color: "branco", grams: 943 }],
+      packaging: [{ id: "saco", quantity: 4 }],
+    },
+  })
+
+  assertEquals(result.ok, true)
+  if (!result.ok) return
+  // 1.000 g, menos 42 g da peça e 15 g da tentativa perdida.
+  assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 943 }])
+  assertEquals(result.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+  assertEquals(result.order.payments, [{ method: "pix", amountCents: 4_500 }])
+})
+
+Deno.test("depois da entrega, pagamento negativo e ajuste com motivo registram a devolução", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, quantity: 2, unitPriceCents: 4_500 }],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const paid = recordPayment(confirmed.order, { method: "pix", amountCents: 9_000 })
+  if (!paid.ok) throw new Error(paid.message)
+
+  const delivered = deliverOrder({
+    order: {
+      status: "confirmed",
+      totalCents: 9_000,
+      lines: [linhaDoPedido],
+      payments: paid.order.payments,
+    },
+    stock: {
+      shelves: [{ productId: "suporte", quantity: 3 }],
+      filament: [{ type: "PLA", color: "branco", grams: 958 }],
+      packaging: [{ id: "saco", quantity: 4 }],
+    },
+    deliveredOn: "2026-11-14T18:00:00.000Z",
+  })
+  if (!delivered.ok) throw new Error("entrega")
+  assertEquals(delivered.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(delivered.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(delivered.stock.packaging, [{ id: "saco", quantity: 4 }])
+
+  const refund = recordPayment(
+    { ...paid.order, status: "delivered" },
+    { method: "pix", amountCents: -2_500 },
+  )
+  assertEquals(refund.ok, true)
+  if (!refund.ok) return
+  assertEquals(refund.order.payments, [
+    { method: "pix", amountCents: 9_000 },
+    { method: "pix", amountCents: -2_500 },
+  ])
+  assertEquals(receivedCents(refund.order.payments), 6_500)
+  assertEquals(orderBalanceCents(refund.order), 2_500)
+
+  const shelf = adjustShelf(
+    { productId: "suporte", availability: "for_sale", quantity: 3 },
+    { delta: 2, reason: "Peça devolvida pelo cliente" },
+  )
+  assertEquals(shelf, { ok: true, quantity: 5 })
+  assertEquals(
+    lastSale([
+      { id: "confirmado", status: "confirmed", confirmedOn: "2026-11-10T09:00:00.000Z" },
+      { id: "entregue", status: "delivered", confirmedOn: "2026-11-14T18:00:00.000Z" },
+      { id: "cancelado", status: "canceled", confirmedOn: "2026-11-15T09:00:00.000Z" },
+    ]),
+    { id: "entregue", confirmedOn: "2026-11-14T18:00:00.000Z" },
   )
 })
 
