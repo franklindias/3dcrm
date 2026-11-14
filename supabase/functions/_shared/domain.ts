@@ -953,6 +953,15 @@ export function orderBalanceCents(order: {
   return order.totalCents - receivedCents(order.payments)
 }
 
+export function noPaymentYet(order: {
+  lines: readonly { sentToQueue: boolean }[]
+  payments: readonly { amountCents: number }[]
+}): string | null {
+  const queued = order.lines.some((line) => line.sentToQueue)
+  if (!queued || order.payments.length > 0) return null
+  return "Esse pedido está na fila sem pagamento."
+}
+
 export function totalCoversReceived(
   totalCents: number,
   received: number,

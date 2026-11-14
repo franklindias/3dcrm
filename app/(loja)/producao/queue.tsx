@@ -281,6 +281,9 @@ export function QueueTable({ lines, printers }: { lines: QueueLine[]; printers: 
                   {line.customerName ? (
                     <span className="mt-1 block text-muted">{line.customerName}</span>
                   ) : null}
+                  {line.unpaidAlert ? (
+                    <span className="mt-1 block text-ink">{line.unpaidAlert}</span>
+                  ) : null}
                 </td>
                 <td className="border-b border-line py-3 text-ink">
                   {line.productName}

@@ -17,6 +17,7 @@ import {
   reviseQuote,
   sendQuote,
   lastSale,
+  noPaymentYet,
   orderBalanceCents,
   productsForNewSale,
   receivedCents,
@@ -1311,6 +1312,40 @@ Deno.test("pagamento negativo reduz o recebido e aumenta o saldo", () => {
   ])
   assertEquals(receivedCents(refund.order.payments), 350)
   assertEquals(orderBalanceCents(refund.order), 1_150)
+})
+
+Deno.test("pedido na fila sem pagamento alerta até o primeiro pagamento e o saldo continua", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  // Total depois do desconto: 1.500. Confirmado, ainda fora da fila.
+  assertEquals(confirmed.order.totalCents, 1_500)
+  assertEquals(orderBalanceCents(confirmed.order), 1_500)
+  assertEquals(noPaymentYet(confirmed.order), null)
+
+  const queued = {
+    ...confirmed.order,
+    lines: confirmed.order.lines.map((line) => ({ ...line, sentToQueue: true })),
+  }
+  assertEquals(noPaymentYet(queued), "Esse pedido está na fila sem pagamento.")
+  assertEquals(orderBalanceCents(queued), 1_500)
+
+  const deposit = recordPayment(queued, { method: "pix", amountCents: 400 })
+  if (!deposit.ok) throw new Error(deposit.message)
+  assertEquals(noPaymentYet(deposit.order), null)
+  assertEquals(orderBalanceCents(deposit.order), 1_100)
+
+  const paid = recordPayment(queued, { method: "cash", amountCents: 1_500 })
+  if (!paid.ok) throw new Error(paid.message)
+  assertEquals(noPaymentYet(paid.order), null)
+  assertEquals(orderBalanceCents(paid.order), 0)
 })
 
 Deno.test("um ajuste com motivo soma peças na prateleira de um produto à venda", () => {

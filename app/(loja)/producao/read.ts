@@ -2,6 +2,7 @@ import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import {
+  noPaymentYet,
   orderReady,
   suggestFilamentGrams,
   suggestPackaging,
@@ -47,6 +48,7 @@ export type QueueLine = {
   packagingLabel: string
   attempts: AttemptView[]
   files: { id: number; name: string }[]
+  unpaidAlert: string | null
 }
 
 export type ShelfProduct = {
@@ -216,6 +218,7 @@ export async function readProduction(): Promise<{
     { data: attempts, error: attemptError },
     { data: replenishmentAttempts, error: replenishmentAttemptError },
     { data: printers, error: printerError },
+    { data: payments, error: paymentError },
     fileLinks,
   ] = await Promise.all([
     productIds.length === 0
@@ -234,10 +237,16 @@ export async function readProduction(): Promise<{
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("production_attempts").select("replenishment_id, printer_id, grams, created_at").in("replenishment_id", replenishmentIds),
     supabase.from("printers").select("id, watts, purchase_price_centavos").order("id", { ascending: true }),
+    orderIds.length === 0
+      ? Promise.resolve({ data: [], error: null })
+      : supabase.from("payments").select("order_id, amount_cents").in("order_id", orderIds),
     readProductFileLinks(productIds),
   ])
 
-  if (productError || filamentError || packagingError || attemptError || replenishmentAttemptError || printerError || fileLinks.error) {
+  if (
+    productError || filamentError || packagingError || attemptError || replenishmentAttemptError
+    || printerError || paymentError || fileLinks.error
+  ) {
     return failedRead
   }
 
@@ -317,6 +326,16 @@ export async function readProduction(): Promise<{
     attemptsByLine.set(lineId, list)
   }
 
+  const paymentsByOrder = new Map<number, { amountCents: number }[]>()
+  for (const payment of (payments ?? []) as { order_id: number | string; amount_cents: number | string }[]) {
+    const orderId = asInt(payment.order_id)
+    const amountCents = asInt(payment.amount_cents)
+    if (orderId == null || amountCents == null) return failedRead
+    const list = paymentsByOrder.get(orderId) ?? []
+    list.push({ amountCents })
+    paymentsByOrder.set(orderId, list)
+  }
+
   const attemptsByReplenishment = new Map<number, AttemptView[]>()
   const replenishmentAttemptRows = ((replenishmentAttempts ?? []) as {
     replenishment_id: number | string
@@ -338,7 +357,7 @@ export async function readProduction(): Promise<{
 
   const pending: PendingLine[] = []
   const queue: QueueLine[] = []
-  const linesByOrder = new Map<number, { status: ProductionStatus | null; takenFromShelf: boolean }[]>()
+  const linesByOrder = new Map<number, { status: ProductionStatus | null; takenFromShelf: boolean; sentToQueue: boolean }[]>()
 
   for (const row of rows) {
     const id = asInt(row.id)
@@ -350,7 +369,11 @@ export async function readProduction(): Promise<{
     if (row.canceled) continue
 
     const group = linesByOrder.get(orderId) ?? []
-    group.push({ status: row.production_status, takenFromShelf: row.taken_from_shelf })
+    group.push({
+      status: row.production_status,
+      takenFromShelf: row.taken_from_shelf,
+      sentToQueue: row.sent_to_queue,
+    })
     linesByOrder.set(orderId, group)
 
     const customerName = customerByOrder.get(orderId) ?? "Cliente"
@@ -380,6 +403,10 @@ export async function readProduction(): Promise<{
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByLine.get(id) ?? [],
       files: fileLinks.links[String(productId)] ?? [],
+      unpaidAlert: noPaymentYet({
+        lines: linesByOrder.get(orderId) ?? [],
+        payments: paymentsByOrder.get(orderId) ?? [],
+      }),
     })
   }
 
@@ -407,6 +434,7 @@ export async function readProduction(): Promise<{
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByReplenishment.get(id) ?? [],
       files: fileLinks.links[String(productId)] ?? [],
+      unpaidAlert: null,
     })
   }
 
