@@ -613,6 +613,7 @@ export type OrderItem = {
 export type Order = {
   status: "draft" | "confirmed"
   customerId: string
+  quoteId: string | null
   lines: OrderItem[]
   discount: Discount
   linesCents: number
@@ -775,6 +776,7 @@ export function draftOrder(input: {
     order: {
       status,
       customerId,
+      quoteId: null,
       lines,
       discount: priced.discount,
       linesCents: priced.linesCents,
@@ -782,6 +784,195 @@ export function draftOrder(input: {
       totalCents: priced.totalCents,
       confirmedOn: status === "confirmed" ? input.confirmedOn ?? null : null,
       ...emptyMovement(),
+    },
+  }
+}
+
+export type QuoteLine = {
+  productId: string
+  quantity: number
+  unitPriceCents: number
+}
+
+export type Quote = {
+  status: "waiting" | "accepted" | "rejected"
+  customerId: string
+  lines: QuoteLine[]
+  discount: Discount
+  linesCents: number
+  discountCents: number
+  totalCents: number
+  sentOn: string
+}
+
+export type ShelfStock = {
+  productId: string
+  quantity: number
+}
+
+export type QuoteDecision =
+  | { ok: true; quote: Quote; shelf: ShelfStock[] }
+  | { ok: false; message: string }
+
+function unchangedShelf(shelf: readonly ShelfStock[] | undefined): ShelfStock[] {
+  return (shelf ?? []).map((piece) => ({ productId: piece.productId, quantity: piece.quantity }))
+}
+
+const QUOTE_CLOSED = "Esse orçamento já foi aceito ou recusado."
+
+function pricedQuote(input: {
+  customerId: string
+  lines: readonly QuoteLine[]
+  reaisCents: number | null
+  basisPoints: number | null
+  status: Quote["status"]
+  sentOn: string
+}): { ok: true; quote: Quote } | { ok: false; message: string } {
+  if (input.lines.length === 0) return { ok: false, message: LINE_REQUIRED }
+  const lines: QuoteLine[] = []
+  for (const line of input.lines) {
+    const productId = line.productId.trim()
+    if (!productId) return { ok: false, message: "Escolha um produto da loja." }
+    lines.push({
+      productId,
+      quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents,
+    })
+  }
+
+  const priced = priceOrder({
+    lines,
+    reaisCents: input.reaisCents,
+    basisPoints: input.basisPoints,
+  })
+  if (!priced.ok) return priced
+
+  return {
+    ok: true,
+    quote: {
+      status: input.status,
+      customerId: input.customerId,
+      lines,
+      discount: priced.discount,
+      linesCents: priced.linesCents,
+      discountCents: priced.discountCents,
+      totalCents: priced.totalCents,
+      sentOn: input.sentOn,
+    },
+  }
+}
+
+export function sendQuote(input: {
+  customerId: string | null
+  lines: readonly QuoteLine[]
+  reaisCents: number | null
+  basisPoints: number | null
+  sentOn: string
+  shelf?: readonly ShelfStock[]
+}): QuoteDecision {
+  const customerId = input.customerId?.trim() ?? ""
+  if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
+  const sentOn = input.sentOn.trim()
+  if (!sentOn) return { ok: false, message: "Não foi possível salvar o orçamento." }
+  const priced = pricedQuote({
+    customerId,
+    lines: input.lines,
+    reaisCents: input.reaisCents,
+    basisPoints: input.basisPoints,
+    status: "waiting",
+    sentOn,
+  })
+  if (!priced.ok) return priced
+  return { ok: true, quote: priced.quote, shelf: unchangedShelf(input.shelf) }
+}
+
+export function reviseQuote(
+  quote: Quote,
+  input: {
+    lines: readonly QuoteLine[]
+    reaisCents: number | null
+    basisPoints: number | null
+    asOf: string
+    shelf?: readonly ShelfStock[]
+  },
+): QuoteDecision {
+  if (quote.status !== "waiting") return { ok: false, message: QUOTE_CLOSED }
+  // A data não encerra a proposta. Orçamento aguardando continua editável.
+  if (!input.asOf.trim()) return { ok: false, message: "Não foi possível salvar o orçamento." }
+  const priced = pricedQuote({
+    customerId: quote.customerId,
+    lines: input.lines,
+    reaisCents: input.reaisCents,
+    basisPoints: input.basisPoints,
+    status: "waiting",
+    sentOn: quote.sentOn,
+  })
+  if (!priced.ok) return priced
+  return { ok: true, quote: priced.quote, shelf: unchangedShelf(input.shelf) }
+}
+
+export type AcceptQuoteDecision =
+  | { ok: true; quote: Quote; order: Order; shelf: ShelfStock[] }
+  | { ok: false; message: string }
+
+export function acceptQuote(
+  quote: Quote,
+  input: { quoteId: string; acceptedOn: string; shelf?: readonly ShelfStock[] },
+): AcceptQuoteDecision {
+  if (quote.status !== "waiting") return { ok: false, message: QUOTE_CLOSED }
+  const quoteId = input.quoteId.trim()
+  const acceptedOn = input.acceptedOn.trim()
+  if (!quoteId || !acceptedOn) return { ok: false, message: "Não foi possível aceitar o orçamento." }
+
+  const discount: Discount = quote.discount.kind === "reais"
+    ? { kind: "reais", cents: quote.discount.cents }
+    : { kind: "percent", basisPoints: quote.discount.basisPoints }
+
+  return {
+    ok: true,
+    shelf: unchangedShelf(input.shelf),
+    quote: {
+      ...quote,
+      status: "accepted",
+      lines: quote.lines.map((line) => ({ ...line })),
+      discount,
+    },
+    order: {
+      status: "confirmed",
+      customerId: quote.customerId,
+      quoteId,
+      lines: quote.lines.map((line) => ({
+        id: null,
+        productId: line.productId,
+        quantity: line.quantity,
+        unitPriceCents: line.unitPriceCents,
+        staleCost: false,
+        sentToQueue: false,
+        takenFromShelf: false,
+      })),
+      discount,
+      linesCents: quote.linesCents,
+      discountCents: quote.discountCents,
+      totalCents: quote.totalCents,
+      confirmedOn: acceptedOn,
+      ...emptyMovement(),
+    },
+  }
+}
+
+export function rejectQuote(quote: Quote): QuoteDecision {
+  if (quote.status !== "waiting") return { ok: false, message: QUOTE_CLOSED }
+  const discount: Discount = quote.discount.kind === "reais"
+    ? { kind: "reais", cents: quote.discount.cents }
+    : { kind: "percent", basisPoints: quote.discount.basisPoints }
+  return {
+    ok: true,
+    shelf: [],
+    quote: {
+      ...quote,
+      status: "rejected",
+      lines: quote.lines.map((line) => ({ ...line })),
+      discount,
     },
   }
 }
