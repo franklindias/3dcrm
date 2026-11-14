@@ -392,6 +392,9 @@ verify_jwt = true
 [functions.orders]
 verify_jwt = true
 
+[functions.product-files]
+verify_jwt = true
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

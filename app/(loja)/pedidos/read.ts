@@ -1,4 +1,6 @@
 import { cache } from "react"
+import { readCatalog } from "@/app/(loja)/produtos/read"
+import { parseReaisToCents } from "@/lib/money"
 import { priceOrder, lastSale, type SaleRecord } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 
@@ -6,6 +8,7 @@ export type OrderProduct = {
   id: number
   name: string
   baseCents: number | null
+  staleCost: string | null
 }
 
 export type OrderLineView = {
@@ -79,23 +82,24 @@ export function formatConfirmedAt(iso: string): string {
 }
 
 export const readOrderProducts = cache(async (): Promise<{ products: OrderProduct[]; error: string | null }> => {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from("products")
-    .select("id, name, base_cents")
-    .order("name", { ascending: true })
-    .order("id", { ascending: true })
-
-  if (error) return { products: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
-
-  return {
-    products: (data ?? []).map((row) => ({
-      id: Number(row.id),
-      name: String(row.name),
-      baseCents: asInt(row.base_cents),
-    })),
-    error: null,
+  const [forSale, madeToOrder] = await Promise.all([
+    readCatalog("for_sale"),
+    readCatalog("made_to_order"),
+  ])
+  if (forSale.error || madeToOrder.error) {
+    return { products: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
   }
+
+  const products = [...forSale.items, ...madeToOrder.items]
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      baseCents: item.base ? parseReaisToCents(item.base) : null,
+      staleCost: item.staleCost,
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id - right.id)
+
+  return { products, error: null }
 })
 
 type OrderRow = {

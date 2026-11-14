@@ -243,6 +243,7 @@ export function OrderForm({
           <p className="text-sm text-muted">Nenhum produto ainda. Cadastre a primeira peça para calcular o preço.</p>
         ) : null}
         {lines.map((line, index) => {
+          const product = products.find((item) => String(item.id) === line.productId)
           return (
             <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-4">
@@ -262,14 +263,14 @@ export function OrderForm({
                   <input type="hidden" name="line_id" value={line.id ?? ""} />
                   <input type="hidden" name="line_product" value={line.productId} />
                   <input type="hidden" name="line_quantity" value={line.quantity} />
-                  <input type="hidden" name="line_stale" value="false" />
+                  <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
                   <p className="text-sm text-ink">{line.productName}</p>
                   <p className="font-mono text-sm text-ink">Quantidade {line.quantity}</p>
                 </>
               ) : (
                 <>
                   <input type="hidden" name="line_id" value={line.id ?? ""} />
-                  <input type="hidden" name="line_stale" value="false" />
+                  <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
                   <div className="flex flex-col gap-2">
                     <label htmlFor={`${nameId}-produto-${line.key}`} className="text-sm text-ink">
                       Produto
@@ -286,9 +287,15 @@ export function OrderForm({
                         <option key={item.id} value={item.id}>
                           {item.name}
                           {item.baseCents == null ? "" : ` — ${formatCents(item.baseCents)}`}
+                          {item.staleCost ? ` — ${item.staleCost}` : ""}
                         </option>
                       ))}
                     </select>
+                    {product?.staleCost ? (
+                      <p className="text-sm text-attention">
+                        <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
+                      </p>
+                    ) : null}
                   </div>
                   <div className="grid gap-4 min-[720px]:grid-cols-2">
                     <div className="flex flex-col gap-2">

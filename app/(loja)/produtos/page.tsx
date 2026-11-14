@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import Link from "next/link"
+import { ProductChoice } from "@/app/(loja)/produtos/product-choice"
 import { readCatalog, type Availability } from "@/app/(loja)/produtos/read"
 import { sections } from "@/lib/sections"
 
@@ -65,43 +66,10 @@ export default async function Page({
       ) : catalog.items.length === 0 ? (
         <p className="mt-6 max-w-xl text-base leading-relaxed text-muted">{empty}</p>
       ) : (
-        <div className="mt-6 overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <caption className="sr-only">
-              {availability === "made_to_order" ? "Produtos sob encomenda" : "Produtos à venda"}
-            </caption>
-            <thead>
-              <tr className="text-muted">
-                <th scope="col" className="border-b border-line py-2 text-left font-normal">
-                  Nome
-                </th>
-                <th scope="col" className="border-b border-line py-2 text-right font-normal">
-                  Preço sugerido
-                </th>
-                <th scope="col" className="border-b border-line py-2 text-right font-normal">
-                  Preço base
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {catalog.items.map((item) => (
-                <tr key={item.id}>
-                  <td className="border-b border-line py-3 text-ink">
-                    <Link href={`/produtos/${item.id}`} className="underline decoration-line underline-offset-4">
-                      {item.name}
-                    </Link>
-                  </td>
-                  <td className="border-b border-line py-3 text-right font-mono text-ink">
-                    {item.suggested ?? "Sem cálculo"}
-                  </td>
-                  <td className="border-b border-line py-3 text-right font-mono text-ink">
-                    {item.base ?? "Sem cálculo"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ProductChoice
+          items={catalog.items}
+          caption={availability === "made_to_order" ? "Produtos sob encomenda" : "Produtos à venda"}
+        />
       )}
     </article>
   )

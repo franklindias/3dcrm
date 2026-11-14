@@ -1,6 +1,7 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ProductForm } from "@/app/(loja)/produtos/product-form"
+import { RecalculateForm } from "@/app/(loja)/produtos/recalculate-form"
 import { readProductDraft } from "@/app/(loja)/produtos/read"
 
 export async function ProductEditor({
@@ -38,6 +39,10 @@ export async function ProductEditor({
           {notice}
         </p>
       ) : null}
+      {draft.staleCost ? (
+        <p className="mt-4 inline-flex rounded-[6px] bg-attention-bg px-2 py-1 text-sm text-attention">{draft.staleCost}</p>
+      ) : null}
+      {draft.productId != null && draft.suggested ? <RecalculateForm productId={draft.productId} /> : null}
       <ProductForm
         key={`${draft.productId ?? "novo"}:${draft.suggested ?? ""}:${draft.base}:${draft.filaments.map((line) => `${line.type}/${line.color}/${line.grams}`).join("|")}:${draft.packaging.map((line) => `${line.skuId}/${line.quantity}`).join("|")}`}
         defaults={draft}
