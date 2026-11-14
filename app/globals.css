@@ -1,0 +1,161 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --canvas: #f7f6f3;
+  --surface: #ffffff;
+  --ink: #111111;
+  /* #787774 fica abaixo de 4.5:1 sobre o canvas. */
+  --muted: #72716e;
+  --line: #eaeaea;
+  --button-fg: #ffffff;
+  color-scheme: light;
+}
+
+html.dark {
+  --canvas: #141311;
+  --surface: #1c1b19;
+  --ink: #f4f2ee;
+  --muted: #a39e96;
+  --line: #2e2b28;
+  --button-fg: #141311;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist), "Helvetica Neue", sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-button-fg: var(--button-fg);
+  --color-failure: #9f2f2d;
+  --color-failure-bg: #fdebec;
+}
+
+html {
+  background: var(--canvas);
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+button,
+a,
+input {
+  touch-action: manipulation;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-primary {
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--button-fg);
+}
+
+html:not(.dark) .btn-primary:hover {
+  background: #333333;
+}
+
+html.dark .btn-primary:hover {
+  background: #e4dfd8;
+}
+
+html.dark .when-light {
+  display: none;
+}
+
+html:not(.dark) .when-dark {
+  display: none;
+}
+
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 50;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 8px 12px;
+  overflow: visible;
+  clip: auto;
+  background: var(--surface);
+  color: var(--ink);
+  white-space: normal;
+}
+
+.field {
+  height: 44px;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 12px;
+  font-size: 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn-primary {
+    transition-property: background-color, transform;
+    transition-duration: 150ms;
+    transition-timing-function: ease;
+  }
+
+  .btn-primary:active {
+    transform: scale(0.98);
+  }
+
+  .enter {
+    animation: enter 200ms ease;
+  }
+
+  .drawer {
+    transition-property: transform;
+    transition-duration: 200ms;
+    transition-timing-function: ease;
+  }
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

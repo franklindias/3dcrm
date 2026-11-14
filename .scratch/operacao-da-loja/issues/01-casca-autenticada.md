@@ -6,9 +6,9 @@
 
 **Status:** ready-for-agent
 
-- [ ] Dá para entrar com a conta da loja
-- [ ] Sessão expirada volta ao login
-- [ ] A sidebar lista as seções acima e o header mostra quem entrou
-- [ ] Abaixo de 720 px a sidebar abre pelo header
-- [ ] Não há cadastro público
-- [ ] O header alterna tema claro e escuro, a escolha permanece neste navegador, e a primeira visita segue o sistema
+- [x] Dá para entrar com a conta da loja
+- [x] Sessão expirada volta ao login
+- [x] A sidebar lista as seções acima e o header mostra quem entrou
+- [x] Abaixo de 720 px a sidebar abre pelo header
+- [x] Não há cadastro público
+- [x] O header alterna tema claro e escuro, a escolha permanece neste navegador, e a primeira visita segue o sistema

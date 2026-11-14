@@ -9,6 +9,7 @@ supabase/.branches
 !.env.example
 dist
 coverage
+*.tsbuildinfo
 *.log
 .DS_Store
 .worktrees/
