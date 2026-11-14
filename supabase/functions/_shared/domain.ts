@@ -95,3 +95,30 @@ export function acceptPrinter(printer: PrinterDraft): PrinterDecision {
 
   return { accepted: true }
 }
+
+export const connectionKinds = ["instagram", "tiktok", "metaads", "tiktokads"] as const
+
+export type ConnectionKind = (typeof connectionKinds)[number]
+
+export type AccountIds = Record<ConnectionKind, string | null>
+
+export type BlockedConnection = {
+  kind: ConnectionKind
+  label: string
+}
+
+const connectionLabels: Record<ConnectionKind, string> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  metaads: "Meta Ads",
+  tiktokads: "TikTok Ads",
+}
+
+export function blockedConnections(accounts: AccountIds): BlockedConnection[] {
+  return connectionKinds
+    .filter((kind) => {
+      const id = accounts[kind]
+      return id == null || id.trim() === ""
+    })
+    .map((kind) => ({ kind, label: connectionLabels[kind] }))
+}

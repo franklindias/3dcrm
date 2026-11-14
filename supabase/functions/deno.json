@@ -1,3 +1,4 @@
 {
-  "lock": true
+  "lock": true,
+  "nodeModulesDir": "none"
 }
