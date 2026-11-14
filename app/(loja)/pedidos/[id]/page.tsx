@@ -8,7 +8,7 @@ import { readOrder, readOrderProducts, type PaymentView } from "@/app/(loja)/ped
 import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { SendOrderLines } from "@/app/(loja)/producao/queue"
 import { centsToReaisInput, discountToInput, formatCents } from "@/lib/money"
-import { orderReady } from "@/supabase/functions/_shared/domain"
+import { noPaymentYet, orderReady } from "@/supabase/functions/_shared/domain"
 
 type PageProps = {
   params: Promise<{ id: string }>
@@ -73,6 +73,7 @@ export default async function Page({ params, searchParams }: PageProps) {
 
   const order = read.order
   const notice = aviso ? notices[aviso] : undefined
+  const unpaid = noPaymentYet(order)
 
   return (
     <article className="enter">
@@ -87,6 +88,7 @@ export default async function Page({ params, searchParams }: PageProps) {
         status: line.productionStatus,
         takenFromShelf: line.takenFromShelf,
       }))) ? <p className="mt-2 text-sm text-ink">Pronto</p> : null}
+      {unpaid ? <p className="mt-2 text-sm text-ink">{unpaid}</p> : null}
       {notice ? (
         <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
           {notice}
