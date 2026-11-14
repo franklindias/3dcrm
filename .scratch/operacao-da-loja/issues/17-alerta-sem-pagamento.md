@@ -4,9 +4,13 @@
 
 **Blocked by:** 11 Pagamento, 13 Fila de produção
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Pedido na fila sem pagamento mostra o alerta nos três lugares
-- [ ] O alerta permanece enquanto não houver pagamento
-- [ ] Uma entrada, ou o pagamento total, tira o alerta
-- [ ] Com saldo em aberto depois de um pagamento, o valor restante aparece e o alerta de sem pagamento não
+- [x] Pedido na fila sem pagamento mostra o alerta nos três lugares
+- [x] O alerta permanece enquanto não houver pagamento
+- [x] Uma entrada, ou o pagamento total, tira o alerta
+- [x] Com saldo em aberto depois de um pagamento, o valor restante aparece e o alerta de sem pagamento não
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `cf60530`. A frase é "Esse pedido está na fila sem pagamento." Não houve migration nova.
