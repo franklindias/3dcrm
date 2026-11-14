@@ -3,6 +3,8 @@ import { z } from "npm:zod@3.25.76"
 
 import {
   blockedConnections,
+  snapshotsFromZernio,
+  webhookSync,
   type AccountIds,
   type ConnectionKind,
   connectionKinds,
@@ -25,6 +27,9 @@ const requestSchema = z.discriminatedUnion("action", [
     action: z.literal("complete"),
     kind: connectionKind,
     accountId: z.string().min(1).max(80).optional(),
+  }),
+  z.object({
+    action: z.literal("sync"),
   }),
   z.object({
     action: z.literal("publish"),
@@ -56,9 +61,14 @@ Deno.serve(async (request) => {
   const caller = await clientForCaller(request)
   if (caller instanceof Response) return caller
 
+  const raw = await request.text()
+  const eventName = request.headers.get("X-Zernio-Event") ?? request.headers.get("X-Late-Event") ?? ""
+  const signature = request.headers.get("X-Zernio-Signature") ?? request.headers.get("X-Late-Signature") ?? ""
+  if (eventName || signature) return await receiveWebhook(raw, eventName, signature)
+
   let payload: unknown
   try {
-    payload = await request.json()
+    payload = raw ? JSON.parse(raw) : null
   } catch {
     return json({ error: "Não entendi o pedido." }, 400)
   }
@@ -79,6 +89,7 @@ Deno.serve(async (request) => {
     if (parsed.data.action === "complete") {
       return await complete(caller, admin, zernioKey, parsed.data.kind, parsed.data.accountId)
     }
+    if (parsed.data.action === "sync") return await syncForCaller(caller, admin, zernioKey)
     return await publish(caller, admin, zernioKey, parsed.data)
   } catch (error) {
     console.error("zernio", error instanceof Error ? error.name : "error")
@@ -562,8 +573,213 @@ function envKey(name: string): string | undefined {
 }
 
 function json(
-  body: { error?: string; authUrl?: string; connected?: boolean; status?: string },
+  body: {
+    error?: string
+    authUrl?: string
+    connected?: boolean
+    status?: string
+    stored?: number
+    accepted?: boolean
+  },
   status = 200,
 ): Response {
   return Response.json(body, { status })
+}
+
+async function receiveWebhook(raw: string, eventName: string, signature: string): Promise<Response> {
+  const secret = Deno.env.get("ZERNIO_WEBHOOK_SECRET") ?? ""
+  if (!secret || !(await signatureMatches(secret, raw, signature))) {
+    return json({ error: "Assinatura recusada." }, 401)
+  }
+
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return json({ error: "Não entendi o pedido." }, 400)
+  }
+
+  const body = record(payload)
+  const event = typeof body.event === "string" ? body.event : eventName
+  const scope = webhookSync(event, body.test === true)
+  if (!scope) return json({ accepted: true })
+
+  const profileId = typeof record(body.account).profileId === "string"
+    ? record(body.account).profileId as string
+    : ""
+  if (!profileId) return json({ accepted: true })
+
+  const zernioKey = Deno.env.get("ZERNIO_API_KEY") ?? ""
+  if (!zernioKey) return json({ error: "Falta configurar a Zernio na função." }, 500)
+
+  const admin = serviceClient()
+  if (admin instanceof Response) return admin
+
+  const shop = await admin
+    .from("shop_settings")
+    .select("owner_id")
+    .eq("zernio_profile_id", profileId)
+    .maybeSingle()
+  if (shop.error || typeof shop.data?.owner_id !== "string") return json({ accepted: true })
+
+  const accounts = await accountIdsForOwner(admin, shop.data.owner_id)
+  const work = syncStoredMetrics(admin, zernioKey, shop.data.owner_id, profileId, accounts, scope)
+  const runtime = (globalThis as {
+    EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void }
+  }).EdgeRuntime
+  if (runtime) {
+    runtime.waitUntil(work.then((result) => {
+      if (!result.ok) console.error("metric_sync", "failed")
+    }))
+    return json({ accepted: true })
+  }
+
+  const result = await work
+  if (!result.ok) return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
+  return json({ accepted: true, stored: result.stored })
+}
+
+async function syncForCaller(
+  caller: Caller,
+  admin: SupabaseClient,
+  zernioKey: string,
+): Promise<Response> {
+  const profileId = await readProfileId(caller)
+  if (!profileId) return json({ stored: 0 })
+  const accounts = await loadAccountIds(caller)
+  const result = await syncStoredMetrics(admin, zernioKey, caller.userId, profileId, accounts, "all")
+  if (!result.ok) return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
+  return json({ stored: result.stored })
+}
+
+async function syncStoredMetrics(
+  admin: SupabaseClient,
+  zernioKey: string,
+  ownerId: string,
+  profileId: string,
+  accounts: AccountIds,
+  scope: "all" | "posts" | "ads",
+): Promise<{ ok: boolean; stored: number }> {
+  const to = saoPauloDay(0)
+  const from = saoPauloDay(-29)
+  let dashboard: unknown = null
+  const ads: unknown[] = []
+  const attempts: boolean[] = []
+
+  if (scope !== "ads") {
+    const result = await zernio(
+      zernioKey,
+      "GET",
+      `/analytics/dashboard?${new URLSearchParams({
+        profileId,
+        fromDate: from,
+        toDate: to,
+        topPosts: "5",
+        recentPosts: "10",
+      })}`,
+    )
+    attempts.push(result.ok)
+    if (result.ok) dashboard = result.body
+  }
+
+  if (scope !== "posts") {
+    const adAccounts = [accounts.metaads, accounts.tiktokads].filter((id): id is string =>
+      Boolean(id && id.trim())
+    )
+    for (const accountId of adAccounts) {
+      const result = await zernio(
+        zernioKey,
+        "GET",
+        `/ads?${new URLSearchParams({
+          profileId,
+          accountId,
+          source: "all",
+          limit: "20",
+        })}`,
+      )
+      attempts.push(result.ok)
+      if (!result.ok) continue
+      const rows = record(result.body).ads
+      if (Array.isArray(rows)) ads.push(...rows)
+    }
+  }
+
+  if (attempts.length > 0 && attempts.every((ok) => !ok)) return { ok: false, stored: 0 }
+
+  const drafts = snapshotsFromZernio({
+    accounts,
+    dashboard,
+    ads: scope === "posts" ? null : { ads },
+  })
+  if (drafts.length === 0) return { ok: true, stored: 0 }
+
+  const saved = await admin.from("metric_snapshots").upsert(
+    drafts.map((draft) => ({
+      owner_id: ownerId,
+      kind: draft.kind,
+      account_kind: draft.accountKind,
+      external_id: draft.externalId,
+      label: draft.label,
+      reach: draft.reach,
+      engagement: draft.engagement,
+      followers: draft.followers,
+      spend_centavos: draft.spendCents,
+      results: draft.results,
+      measured_at: new Date().toISOString(),
+    })),
+    { onConflict: "owner_id,kind,external_id" },
+  )
+  if (saved.error) {
+    console.error("metric_snapshots", saved.error.code)
+    return { ok: false, stored: 0 }
+  }
+  return { ok: true, stored: drafts.length }
+}
+
+async function accountIdsForOwner(admin: SupabaseClient, ownerId: string): Promise<AccountIds> {
+  const { data, error } = await admin
+    .from("social_accounts")
+    .select("kind, zernio_account_id")
+    .eq("owner_id", ownerId)
+  if (error) {
+    console.error("social_accounts_owner", error.code)
+    throw new Error("social_accounts")
+  }
+  const ids: AccountIds = { instagram: null, tiktok: null, metaads: null, tiktokads: null }
+  for (const row of data ?? []) {
+    const kind = row.kind
+    if (typeof kind === "string" && kind in ids && typeof row.zernio_account_id === "string") {
+      ids[kind as ConnectionKind] = row.zernio_account_id
+    }
+  }
+  return ids
+}
+
+function saoPauloDay(offsetDays: number): string {
+  const instant = new Date(Date.now() + offsetDays * 86_400_000)
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(instant)
+}
+
+async function signatureMatches(secret: string, raw: string, signature: string): Promise<boolean> {
+  const given = signature.trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(given)) return false
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw))
+  const expected = [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+  let diff = 0
+  for (let index = 0; index < expected.length; index++) {
+    diff |= expected.charCodeAt(index) ^ given.charCodeAt(index)
+  }
+  return diff === 0
 }

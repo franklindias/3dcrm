@@ -6,9 +6,12 @@ import {
   adjustSku,
   blockedConnections,
   listSkus,
+  metricView,
   purchaseSku,
   recordFilamentPurchase,
   setSkuMinimum,
+  snapshotsFromZernio,
+  webhookSync,
 } from "./domain.ts"
 
 Deno.test("1 kg a R$ 80 e 0,5 kg a R$ 50 dão R$ 86,67 por quilo", () => {
@@ -421,4 +424,181 @@ Deno.test("a compra recusa custo unitário que não fecha em centavos", () => {
   assertEquals(result.ok, false)
   if (result.ok) return
   assertEquals(result.error, "invalid_unit_cost")
+})
+
+Deno.test("conta ausente não vira medição zero", () => {
+  assertEquals(
+    metricView("instagram", false, [
+      {
+        id: "ig-1",
+        kind: "followers",
+        label: "loja",
+        reach: 0,
+        engagement: 0,
+        followers: 0,
+        spendCents: 0,
+        results: 0,
+      },
+    ]),
+    {
+      state: "missing",
+      text: "Sem medição. Falta conectar o Instagram.",
+    },
+  )
+})
+
+Deno.test("conta conectada mostra alcance, seguidores, gasto e resultado já guardados", () => {
+  assertEquals(
+    metricView("metaads", true, [
+      {
+        id: "ad-1",
+        kind: "ads",
+        label: "Suporte de câmera",
+        reach: null,
+        engagement: null,
+        followers: null,
+        spendCents: 3550,
+        results: 7,
+      },
+    ]),
+    {
+      state: "measured",
+      facts: [
+        {
+          id: "ad-1",
+          kind: "ads",
+          label: "Suporte de câmera",
+          reach: null,
+          engagement: null,
+          followers: null,
+          spendCents: 3550,
+          results: 7,
+        },
+      ],
+    },
+  )
+})
+
+Deno.test("conta conectada sem leitura guardada não mostra zero", () => {
+  assertEquals(metricView("tiktok", true, []), {
+    state: "unmeasured",
+    text: "Ainda sem medição.",
+  })
+})
+
+const noAccounts = {
+  instagram: null,
+  tiktok: null,
+  metaads: null,
+  tiktokads: null,
+}
+
+Deno.test("sincronizar sem a conta não grava zero", () => {
+  assertEquals(
+    snapshotsFromZernio({
+      accounts: noAccounts,
+      dashboard: {
+        followers: {
+          byAccount: [{ accountId: "ig-1", platform: "instagram", current: 0 }],
+        },
+        topPosts: [{
+          postId: "post-1",
+          platform: "instagram",
+          metrics: { reach: 0, likes: 0, comments: 0, shares: 0, saves: 0 },
+        }],
+        recentPosts: [],
+      },
+      ads: {
+        ads: [{
+          _id: "ad-1",
+          name: "Suporte de câmera",
+          platform: "instagram",
+          accountId: "meta-1",
+          metrics: { spend: 0, conversions: 0 },
+        }],
+      },
+    }),
+    [],
+  )
+})
+
+Deno.test("a sincronização guarda alcance, seguidores, gasto e resultado da conta conectada", () => {
+  assertEquals(
+    snapshotsFromZernio({
+      accounts: {
+        instagram: "ig-1",
+        tiktok: null,
+        metaads: "meta-1",
+        tiktokads: null,
+      },
+      dashboard: {
+        followers: {
+          byAccount: [{
+            accountId: "ig-1",
+            platform: "instagram",
+            username: "loja",
+            current: 1250,
+          }],
+        },
+        topPosts: [{
+          postId: "post-1",
+          platform: "instagram",
+          content: "Suporte de câmera, PLA branco, 42 g",
+          metrics: { reach: 2600, likes: 210, comments: 22, shares: 9, saves: 14 },
+        }],
+        recentPosts: [],
+      },
+      ads: {
+        ads: [{
+          _id: "ad-1",
+          name: "Suporte de câmera",
+          platform: "instagram",
+          accountId: "meta-1",
+          metrics: { spend: 35.5, conversions: 7 },
+        }],
+      },
+    }),
+    [
+      {
+        kind: "followers",
+        accountKind: "instagram",
+        externalId: "ig-1",
+        label: "loja",
+        reach: null,
+        engagement: null,
+        followers: 1250,
+        spendCents: null,
+        results: null,
+      },
+      {
+        kind: "post",
+        accountKind: "instagram",
+        externalId: "post-1:instagram",
+        label: "Suporte de câmera, PLA branco, 42 g",
+        reach: 2600,
+        engagement: 255,
+        followers: null,
+        spendCents: null,
+        results: null,
+      },
+      {
+        kind: "ads",
+        accountKind: "metaads",
+        externalId: "ad-1",
+        label: "Suporte de câmera",
+        reach: null,
+        engagement: null,
+        followers: null,
+        spendCents: 3550,
+        results: 7,
+      },
+    ],
+  )
+})
+
+Deno.test("o webhook de teste e o evento que não é métrica não sincronizam", () => {
+  assertEquals(webhookSync("analytics.synced", true), null)
+  assertEquals(webhookSync("analytics.synced", false), "posts")
+  assertEquals(webhookSync("account.ads.sync_recovered", false), "ads")
+  assertEquals(webhookSync("campaign.status_changed", false), null)
 })

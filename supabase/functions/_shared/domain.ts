@@ -361,3 +361,214 @@ export function purchaseSku(current: Sku | null, input: PurchaseSkuInput): Purch
     },
   }
 }
+
+export type MetricFact = {
+  id: string
+  kind: "post" | "followers" | "ads"
+  label: string
+  reach: number | null
+  engagement: number | null
+  followers: number | null
+  spendCents: number | null
+  results: number | null
+}
+
+export type MetricView =
+  | { state: "missing"; text: string }
+  | { state: "unmeasured"; text: string }
+  | { state: "measured"; facts: MetricFact[] }
+
+const missingMeasurement: Record<ConnectionKind, string> = {
+  instagram: "Sem medição. Falta conectar o Instagram.",
+  tiktok: "Sem medição. Falta conectar o TikTok.",
+  metaads: "Sem medição. Falta conectar a Meta Ads.",
+  tiktokads: "Sem medição. Falta conectar o TikTok Ads.",
+}
+
+function hasMeasurement(fact: MetricFact): boolean {
+  return fact.reach != null
+    || fact.engagement != null
+    || fact.followers != null
+    || fact.spendCents != null
+    || fact.results != null
+}
+
+export function metricView(
+  kind: ConnectionKind,
+  connected: boolean,
+  facts: readonly MetricFact[],
+): MetricView {
+  if (!connected) return { state: "missing", text: missingMeasurement[kind] }
+  const measured = facts.filter(hasMeasurement)
+  if (measured.length === 0) return { state: "unmeasured", text: "Ainda sem medição." }
+  return { state: "measured", facts: measured.map((fact) => ({ ...fact })) }
+}
+
+export type MetricSnapshotDraft = {
+  kind: "post" | "followers" | "ads"
+  accountKind: ConnectionKind
+  externalId: string
+  label: string
+  reach: number | null
+  engagement: number | null
+  followers: number | null
+  spendCents: number | null
+  results: number | null
+}
+
+export function webhookSync(event: string, isTest: boolean): "posts" | "ads" | null {
+  if (isTest) return null
+  if (event === "analytics.synced") return "posts"
+  if (event === "account.ads.initial_sync_completed" || event === "account.ads.sync_recovered") {
+    return "ads"
+  }
+  return null
+}
+
+export function snapshotsFromZernio(input: {
+  accounts: AccountIds
+  dashboard: unknown
+  ads: unknown
+}): MetricSnapshotDraft[] {
+  const drafts: MetricSnapshotDraft[] = []
+  const seenPosts = new Set<string>()
+  const dashboard = asRecord(input.dashboard)
+  const followers = asRecord(dashboard.followers)
+  const byAccount = Array.isArray(followers.byAccount) ? followers.byAccount : []
+
+  for (const item of byAccount) {
+    const row = asRecord(item)
+    const accountKind = publishingKind(row.platform)
+    const accountId = typeof row.accountId === "string" ? row.accountId : ""
+    if (!accountKind || connectedId(input.accounts, accountKind) !== accountId) continue
+    const followersCount = nonNegativeInt(row.current)
+    if (followersCount == null) continue
+    drafts.push({
+      kind: "followers",
+      accountKind,
+      externalId: accountId,
+      label: textOr(row.username, connectionLabels[accountKind]),
+      reach: null,
+      engagement: null,
+      followers: followersCount,
+      spendCents: null,
+      results: null,
+    })
+  }
+
+  const posts = [
+    ...(Array.isArray(dashboard.topPosts) ? dashboard.topPosts : []),
+    ...(Array.isArray(dashboard.recentPosts) ? dashboard.recentPosts : []),
+  ]
+  for (const item of posts) {
+    const row = asRecord(item)
+    const accountKind = publishingKind(row.platform)
+    const postId = typeof row.postId === "string" ? row.postId : ""
+    if (!accountKind || !postId || !connectedId(input.accounts, accountKind)) continue
+    const namedAccount = typeof row.accountId === "string" ? row.accountId : null
+    if (namedAccount && namedAccount !== connectedId(input.accounts, accountKind)) continue
+    const externalId = `${postId}:${row.platform}`
+    if (seenPosts.has(externalId)) continue
+    const metrics = asRecord(row.metrics)
+    const reach = nonNegativeInt(metrics.reach)
+    const engagement = engagementOf(metrics)
+    if (reach == null && engagement == null) continue
+    seenPosts.add(externalId)
+    drafts.push({
+      kind: "post",
+      accountKind,
+      externalId,
+      label: textOr(row.content, "Publicação"),
+      reach,
+      engagement,
+      followers: null,
+      spendCents: null,
+      results: null,
+    })
+  }
+
+  const ads = asRecord(input.ads)
+  const adRows = Array.isArray(ads.ads) ? ads.ads : []
+  for (const item of adRows) {
+    const row = asRecord(item)
+    const accountKind = adsKind(row.platform)
+    const accountId = typeof row.accountId === "string" ? row.accountId : ""
+    const adId = typeof row._id === "string" ? row._id : ""
+    if (!accountKind || !adId || connectedId(input.accounts, accountKind) !== accountId) continue
+    const metrics = asRecord(row.metrics)
+    const spendCents = moneyToCents(metrics.spend)
+    const results = nonNegativeNumber(metrics.conversions)
+    if (spendCents == null && results == null) continue
+    drafts.push({
+      kind: "ads",
+      accountKind,
+      externalId: adId,
+      label: textOr(row.name, "Anúncio"),
+      reach: null,
+      engagement: null,
+      followers: null,
+      spendCents,
+      results,
+    })
+  }
+
+  return drafts
+}
+
+function publishingKind(platform: unknown): "instagram" | "tiktok" | null {
+  if (platform === "instagram") return "instagram"
+  if (platform === "tiktok") return "tiktok"
+  return null
+}
+
+function adsKind(platform: unknown): "metaads" | "tiktokads" | null {
+  if (platform === "instagram" || platform === "facebook") return "metaads"
+  if (platform === "tiktok") return "tiktokads"
+  return null
+}
+
+function connectedId(accounts: AccountIds, kind: ConnectionKind): string | null {
+  const id = accounts[kind]
+  if (id == null || id.trim() === "") return null
+  return id
+}
+
+function engagementOf(metrics: Record<string, unknown>): number | null {
+  const keys = ["likes", "comments", "shares", "saves"]
+  if (keys.every((key) => metrics[key] == null)) return null
+  let total = 0
+  for (const key of keys) {
+    const value = nonNegativeNumber(metrics[key])
+    if (value != null) total += value
+  }
+  return Math.round(total)
+}
+
+function moneyToCents(value: unknown): number | null {
+  const amount = nonNegativeNumber(value)
+  if (amount == null) return null
+  const [whole, fraction = "0"] = amount.toFixed(2).split(".")
+  return Number(whole) * 100 + Number(fraction)
+}
+
+function nonNegativeInt(value: unknown): number | null {
+  const amount = nonNegativeNumber(value)
+  if (amount == null) return null
+  return Math.round(amount)
+}
+
+function nonNegativeNumber(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null
+  return value
+}
+
+function textOr(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback
+  const text = value.replace(/\s+/g, " ").trim()
+  if (!text) return fallback
+  return text.length > 180 ? text.slice(0, 180) : text
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? value as Record<string, unknown> : {}
+}
