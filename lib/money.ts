@@ -49,6 +49,63 @@ export function parseGrams(raw: string, allowNegative: boolean): number | null {
   return value
 }
 
+export function centsToReaisInput(cents: number): string {
+  const negative = cents < 0
+  const absolute = Math.abs(cents)
+  const whole = Math.trunc(absolute / 100)
+  const frac = String(absolute % 100).padStart(2, "0")
+  return `${negative ? "-" : ""}${new Intl.NumberFormat("pt-BR").format(whole)},${frac}`
+}
+
+export function parsePercentToBasisPoints(raw: string): number | null {
+  const cleaned = raw.trim().replace(/\s/g, "").replace(/%$/, "")
+  if (!cleaned) return null
+
+  let whole: string
+  let frac = ""
+  if (cleaned.includes(",")) {
+    if (!/^\d+(,\d{1,2})?$/.test(cleaned)) return null
+    const [left, right = ""] = cleaned.split(",")
+    whole = left
+    frac = right
+  } else if (/^\d+\.\d{1,2}$/.test(cleaned)) {
+    const [left, right] = cleaned.split(".")
+    whole = left
+    frac = right
+  } else if (/^\d+$/.test(cleaned)) {
+    whole = cleaned
+  } else {
+    return null
+  }
+
+  const basisPoints = Number(whole) * 100 + Number(frac.padEnd(2, "0"))
+  if (!Number.isSafeInteger(basisPoints)) return null
+  return basisPoints
+}
+
+export function basisPointsToInput(basisPoints: number): string {
+  const whole = Math.trunc(basisPoints / 100)
+  const frac = basisPoints % 100
+  const grouped = new Intl.NumberFormat("pt-BR").format(whole)
+  if (frac === 0) return grouped
+  if (frac % 10 === 0) return `${grouped},${frac / 10}`
+  return `${grouped},${String(frac).padStart(2, "0")}`
+}
+
+export function formatBasisPoints(basisPoints: number): string {
+  return `${basisPointsToInput(basisPoints)}%`
+}
+
+export function discountToInput(
+  kind: "reais" | "percent",
+  reaisCents: number | null,
+  basisPoints: number | null,
+): string {
+  if (kind === "reais") return reaisCents == null ? "" : centsToReaisInput(reaisCents)
+  if (basisPoints == null) return ""
+  return basisPointsToInput(basisPoints)
+}
+
 export function reaisToCents(raw: string): number | null {
   const text = raw.trim()
   if (text === "") return null

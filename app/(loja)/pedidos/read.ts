@@ -1,0 +1,252 @@
+import { cache } from "react"
+import { priceOrder, lastSale, type SaleRecord } from "@/supabase/functions/_shared/domain"
+import { createClient } from "@/lib/supabase/server"
+
+export type OrderProduct = {
+  id: number
+  name: string
+  baseCents: number | null
+}
+
+export type OrderLineView = {
+  id: number
+  productId: number
+  productName: string
+  quantity: number
+  unitPriceCents: number
+  sentToQueue: boolean
+  takenFromShelf: boolean
+}
+
+export type OrderView = {
+  id: number
+  status: "draft" | "confirmed" | "canceled"
+  customerId: string
+  customerName: string
+  lines: OrderLineView[]
+  discountKind: "reais" | "percent"
+  reaisCents: number | null
+  basisPoints: number | null
+  linesCents: number
+  discountCents: number
+  totalCents: number
+  confirmedAt: string | null
+}
+
+export type OrderListItem = {
+  id: number
+  customerName: string
+  status: OrderView["status"]
+  totalCents: number
+  confirmedAt: string | null
+}
+
+const readError = "Não foi possível abrir o pedido. Atualize a página."
+
+function asInt(value: number | string | null | undefined): number | null {
+  if (value == null || value === "") return null
+  const parsed = typeof value === "number" ? value : Number(value)
+  if (!Number.isSafeInteger(parsed)) return null
+  return parsed
+}
+
+function embeddedName(value: unknown): string {
+  const row = Array.isArray(value) ? value[0] : value
+  if (!row || typeof row !== "object" || !("name" in row)) return "Cliente"
+  const name = (row as { name?: unknown }).name
+  return typeof name === "string" && name.trim() ? name : "Cliente"
+}
+
+function saleStatus(status: string): SaleRecord["status"] {
+  if (status === "confirmed" || status === "canceled" || status === "draft") return status
+  return "draft"
+}
+
+function confirmedOn(value: string | null): string | null {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toISOString()
+}
+
+export function formatConfirmedAt(iso: string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(iso))
+}
+
+export const readOrderProducts = cache(async (): Promise<{ products: OrderProduct[]; error: string | null }> => {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name, base_cents")
+    .order("name", { ascending: true })
+    .order("id", { ascending: true })
+
+  if (error) return { products: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
+
+  return {
+    products: (data ?? []).map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      baseCents: asInt(row.base_cents),
+    })),
+    error: null,
+  }
+})
+
+type OrderRow = {
+  id: number | string
+  status: string
+  confirmed_at: string | null
+  customer_id: number | string
+  discount_kind: string
+  discount_cents: number | string | null
+  discount_bps: number | string | null
+  customers: unknown
+}
+
+type LineRow = {
+  id: number | string
+  order_id: number | string
+  product_id: number | string
+  quantity: number | string
+  unit_price_cents: number | string
+  sent_to_queue: boolean
+  taken_from_shelf: boolean
+  position: number
+  products: unknown
+}
+
+function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
+  const id = asInt(row.id)
+  const customerId = asInt(row.customer_id)
+  if (id == null || customerId == null) return null
+  const discountKind = row.discount_kind === "percent" ? "percent" : "reais"
+  const reaisCents = discountKind === "reais" ? asInt(row.discount_cents) : null
+  const basisPoints = discountKind === "percent" ? asInt(row.discount_bps) : null
+  const viewLines = lines.map((line) => ({
+    id: Number(line.id),
+    productId: Number(line.product_id),
+    productName: embeddedName(line.products),
+    quantity: Number(line.quantity),
+    unitPriceCents: Number(line.unit_price_cents),
+    sentToQueue: line.sent_to_queue,
+    takenFromShelf: line.taken_from_shelf,
+  }))
+  const priced = priceOrder({
+    lines: viewLines,
+    reaisCents,
+    basisPoints,
+  })
+  if (!priced.ok) return null
+
+  return {
+    id,
+    status: saleStatus(row.status),
+    customerId: String(customerId),
+    customerName: embeddedName(row.customers),
+    lines: viewLines,
+    discountKind,
+    reaisCents,
+    basisPoints,
+    linesCents: priced.linesCents,
+    discountCents: priced.discountCents,
+    totalCents: priced.totalCents,
+    confirmedAt: confirmedOn(row.confirmed_at),
+  }
+}
+
+async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error: boolean }> {
+  if (orderIds.length === 0) return { lines: [], error: false }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("order_lines")
+    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, position, products(name)")
+    .in("order_id", orderIds)
+    .order("position", { ascending: true })
+
+  if (error) return { lines: [], error: true }
+  return { lines: (data ?? []) as LineRow[], error: false }
+}
+
+export async function readOrders(): Promise<{ orders: OrderListItem[]; error: string | null }> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("orders")
+    .select("id, status, confirmed_at, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+
+  if (error) return { orders: [], error: readError }
+
+  const rows = (data ?? []) as OrderRow[]
+  const ids = rows.flatMap((row) => {
+    const id = asInt(row.id)
+    return id == null ? [] : [id]
+  })
+  const loaded = await loadLines(ids)
+  if (loaded.error) return { orders: [], error: readError }
+
+  const byOrder = new Map<number, LineRow[]>()
+  for (const line of loaded.lines) {
+    const orderId = Number(line.order_id)
+    const group = byOrder.get(orderId) ?? []
+    group.push(line)
+    byOrder.set(orderId, group)
+  }
+
+  const orders: OrderListItem[] = []
+  for (const row of rows) {
+    const order = toOrder(row, byOrder.get(Number(row.id)) ?? [])
+    if (!order) continue
+    orders.push({
+      id: order.id,
+      customerName: order.customerName,
+      status: order.status,
+      totalCents: order.totalCents,
+      confirmedAt: order.confirmedAt,
+    })
+  }
+  return { orders, error: null }
+}
+
+export async function readOrder(id: string): Promise<{ order: OrderView | null; error: string | null }> {
+  if (!/^[1-9]\d*$/.test(id)) return { order: null, error: null }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("orders")
+    .select("id, status, confirmed_at, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .eq("id", Number(id))
+    .maybeSingle()
+
+  if (error) return { order: null, error: readError }
+  if (!data) return { order: null, error: null }
+
+  const loaded = await loadLines([Number(id)])
+  if (loaded.error) return { order: null, error: readError }
+  return { order: toOrder(data as OrderRow, loaded.lines), error: null }
+}
+
+export async function readLastSale(
+  customerId: string,
+): Promise<{ sale: { id: string; confirmedOn: string } | null; error: string | null }> {
+  if (!/^[1-9]\d*$/.test(customerId)) return { sale: null, error: null }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("orders")
+    .select("id, status, confirmed_at")
+    .eq("customer_id", Number(customerId))
+
+  if (error) return { sale: null, error: "Não foi possível ler a última venda. Atualize a página." }
+
+  const records: SaleRecord[] = (data ?? []).map((row) => ({
+    id: String(row.id),
+    status: saleStatus(String(row.status)),
+    confirmedOn: confirmedOn(row.confirmed_at),
+  }))
+  return { sale: lastSale(records), error: null }
+}

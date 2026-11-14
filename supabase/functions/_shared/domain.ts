@@ -572,3 +572,250 @@ function textOr(value: unknown, fallback: string): string {
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {}
 }
+
+const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
+const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
+const LINE_REQUIRED = "Inclua ao menos uma linha."
+const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
+const PERCENT_SCALE = 10_000
+
+export type OrderLineInput = {
+  id: string | null
+  productId: string
+  quantity: number
+  unitPriceCents: number
+  staleCost: boolean
+}
+
+export type ExistingOrderLine = {
+  id: string
+  productId: string
+  quantity: number
+  unitPriceCents: number
+  sentToQueue: boolean
+  takenFromShelf: boolean
+}
+
+export type OrderDiscount =
+  | { kind: "reais"; cents: number }
+  | { kind: "percent"; basisPoints: number }
+
+export type OrderLine = {
+  id: string | null
+  productId: string
+  quantity: number
+  unitPriceCents: number
+  staleCost: boolean
+  sentToQueue: boolean
+  takenFromShelf: boolean
+}
+
+export type ShopOrder = {
+  status: "draft" | "confirmed"
+  customerId: string
+  lines: OrderLine[]
+  discount: OrderDiscount
+  linesCents: number
+  discountCents: number
+  totalCents: number
+  confirmedOn: string | null
+  payments: readonly []
+  queue: readonly []
+  shelfMovements: readonly []
+}
+
+export type OrderDecision =
+  | { ok: true; order: ShopOrder }
+  | { ok: false; message: string }
+
+export type SaleRecord = {
+  id: string
+  status: "draft" | "confirmed" | "canceled"
+  confirmedOn: string | null
+}
+
+function wholeNumber(value: number): boolean {
+  return Number.isSafeInteger(value)
+}
+
+function emptyMovement(): Pick<ShopOrder, "payments" | "queue" | "shelfMovements"> {
+  return { payments: [], queue: [], shelfMovements: [] }
+}
+
+// 10% de duas linhas de 333 centavos dá 67: 66,6 sobe uma vez, meio para cima.
+function percentToCents(linesCents: number, basisPoints: number): number {
+  return Math.floor((linesCents * basisPoints + Math.floor(PERCENT_SCALE / 2)) / PERCENT_SCALE)
+}
+
+export function priceOrder(input: {
+  lines: readonly { quantity: number; unitPriceCents: number }[]
+  reaisCents: number | null
+  basisPoints: number | null
+}):
+  | {
+    ok: true
+    linesCents: number
+    discountCents: number
+    totalCents: number
+    discount: OrderDiscount
+  }
+  | { ok: false; message: string } {
+  if (input.reaisCents != null && input.basisPoints != null) {
+    return { ok: false, message: ONE_DISCOUNT }
+  }
+  if (input.reaisCents == null && input.basisPoints == null) {
+    return { ok: false, message: ONE_DISCOUNT }
+  }
+
+  let linesCents = 0
+  for (const line of input.lines) {
+    if (!wholeNumber(line.quantity) || line.quantity < 1) {
+      return { ok: false, message: "Informe a quantidade da linha." }
+    }
+    if (!wholeNumber(line.unitPriceCents) || line.unitPriceCents < 0) {
+      return { ok: false, message: "Informe o preço da linha." }
+    }
+    const extension = line.quantity * line.unitPriceCents
+    if (!wholeNumber(extension)) return { ok: false, message: "Informe o preço da linha." }
+    linesCents += extension
+  }
+  if (!wholeNumber(linesCents)) return { ok: false, message: "Informe o preço da linha." }
+
+  if (input.reaisCents != null) {
+    if (!wholeNumber(input.reaisCents) || input.reaisCents < 0 || input.reaisCents > linesCents) {
+      return { ok: false, message: DISCOUNT_OVER_SUM }
+    }
+    return {
+      ok: true,
+      linesCents,
+      discountCents: input.reaisCents,
+      totalCents: linesCents - input.reaisCents,
+      discount: { kind: "reais", cents: input.reaisCents },
+    }
+  }
+
+  const basisPoints = input.basisPoints
+  if (basisPoints == null || !wholeNumber(basisPoints) || basisPoints < 0 || basisPoints > PERCENT_SCALE) {
+    return { ok: false, message: DISCOUNT_OVER_SUM }
+  }
+  const discountCents = percentToCents(linesCents, basisPoints)
+  if (discountCents > linesCents) return { ok: false, message: DISCOUNT_OVER_SUM }
+  return {
+    ok: true,
+    linesCents,
+    discountCents,
+    totalCents: linesCents - discountCents,
+    discount: { kind: "percent", basisPoints },
+  }
+}
+
+export function draftOrder(input: {
+  customerId: string | null
+  lines: readonly OrderLineInput[]
+  reaisCents: number | null
+  basisPoints: number | null
+  existing: readonly ExistingOrderLine[]
+  status?: "draft" | "confirmed"
+  confirmedOn?: string | null
+}): OrderDecision {
+  const customerId = input.customerId?.trim() ?? ""
+  if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
+
+  const seen = new Set<string>()
+  const lines: OrderLine[] = []
+
+  for (const line of input.lines) {
+    const productId = line.productId.trim()
+    if (!productId) return { ok: false, message: "Escolha um produto da loja." }
+
+    let sentToQueue = false
+    let takenFromShelf = false
+    if (line.id != null) {
+      if (seen.has(line.id)) return { ok: false, message: LINE_LOCKED }
+      seen.add(line.id)
+      const current = input.existing.find((item) => item.id === line.id)
+      if (!current) return { ok: false, message: "Essa linha não está no pedido." }
+      const locked = current.sentToQueue || current.takenFromShelf
+      if (locked && (current.productId !== productId || current.quantity !== line.quantity)) {
+        return { ok: false, message: LINE_LOCKED }
+      }
+      sentToQueue = current.sentToQueue
+      takenFromShelf = current.takenFromShelf
+    }
+
+    lines.push({
+      id: line.id,
+      productId,
+      quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents,
+      staleCost: line.staleCost,
+      sentToQueue,
+      takenFromShelf,
+    })
+  }
+
+  for (const current of input.existing) {
+    if ((current.sentToQueue || current.takenFromShelf) && !seen.has(current.id)) {
+      return { ok: false, message: LINE_LOCKED }
+    }
+  }
+
+  if (lines.length === 0) return { ok: false, message: LINE_REQUIRED }
+
+  const priced = priceOrder({
+    lines,
+    reaisCents: input.reaisCents,
+    basisPoints: input.basisPoints,
+  })
+  if (!priced.ok) return priced
+
+  const status = input.status ?? "draft"
+  return {
+    ok: true,
+    order: {
+      status,
+      customerId,
+      lines,
+      discount: priced.discount,
+      linesCents: priced.linesCents,
+      discountCents: priced.discountCents,
+      totalCents: priced.totalCents,
+      confirmedOn: status === "confirmed" ? input.confirmedOn ?? null : null,
+      ...emptyMovement(),
+    },
+  }
+}
+
+export function confirmOrder(order: ShopOrder, confirmedOn: string): OrderDecision {
+  if (order.status !== "draft") {
+    return { ok: false, message: "Esse pedido já está confirmado." }
+  }
+  const when = confirmedOn.trim()
+  if (!when) return { ok: false, message: "Não foi possível confirmar o pedido." }
+
+  return {
+    ok: true,
+    order: {
+      ...order,
+      status: "confirmed",
+      confirmedOn: when,
+      lines: order.lines.map((line) => ({ ...line })),
+      ...emptyMovement(),
+    },
+  }
+}
+
+export function lastSale(
+  orders: readonly SaleRecord[],
+): { id: string; confirmedOn: string } | null {
+  let best: { id: string; confirmedOn: string } | null = null
+  for (const order of orders) {
+    if (order.status !== "confirmed") continue
+    const confirmedOn = order.confirmedOn?.trim() ?? ""
+    if (!confirmedOn) continue
+    if (best == null || confirmedOn > best.confirmedOn) {
+      best = { id: order.id, confirmedOn }
+    }
+  }
+  return best
+}

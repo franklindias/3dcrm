@@ -5,6 +5,9 @@ import {
   adjustFilament,
   adjustSku,
   blockedConnections,
+  confirmOrder,
+  draftOrder,
+  lastSale,
   listSkus,
   metricView,
   purchaseSku,
@@ -594,6 +597,318 @@ Deno.test("a sincronização guarda alcance, seguidores, gasto e resultado da co
       },
     ],
   )
+})
+
+const suporte = {
+  id: null,
+  productId: "suporte",
+  quantity: 1,
+  unitPriceCents: 333,
+  staleCost: false,
+}
+
+const vaso = {
+  id: null,
+  productId: "vaso",
+  quantity: 1,
+  unitPriceCents: 333,
+  staleCost: false,
+}
+
+Deno.test("a porcentagem incide sobre a soma das linhas já ajustadas e vira centavos uma vez", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [suporte, vaso],
+    reaisCents: null,
+    basisPoints: 1_000,
+    existing: [],
+  })
+
+  if (!draft.ok) throw new Error(draft.message)
+  // Duas linhas de 333. 10% da soma é 67 centavos, não 66 de arredondar cada linha.
+  assertEquals(draft.order.linesCents, 666)
+  assertEquals(draft.order.discountCents, 67)
+  assertEquals(draft.order.totalCents, 599)
+  assertEquals(draft.order.discount, { kind: "percent", basisPoints: 1_000 })
+})
+
+Deno.test("meio centavo de desconto sobe", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 5 }],
+    reaisCents: null,
+    basisPoints: 1_000,
+    existing: [],
+  })
+
+  if (!draft.ok) throw new Error(draft.message)
+  // 10% de 5 centavos é 0,5. Meio para cima, uma vez: 1 centavo.
+  assertEquals(draft.order.discountCents, 1)
+  assertEquals(draft.order.totalCents, 4)
+})
+
+Deno.test("o desconto pode zerar o total e não pode ultrapassar a soma", () => {
+  const zera = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 1_500 }],
+    reaisCents: 1_500,
+    basisPoints: null,
+    existing: [],
+  })
+  const passa = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 1_500 }],
+    reaisCents: 1_501,
+    basisPoints: null,
+    existing: [],
+  })
+  const cem = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 1_500 }],
+    reaisCents: null,
+    basisPoints: 10_000,
+    existing: [],
+  })
+
+  if (!zera.ok) throw new Error(zera.message)
+  assertEquals(zera.order.discountCents, 1_500)
+  assertEquals(zera.order.totalCents, 0)
+  assertEquals(passa, {
+    ok: false,
+    message: "O desconto não pode passar da soma das linhas.",
+  })
+  if (!cem.ok) throw new Error(cem.message)
+  assertEquals(cem.order.discountCents, 1_500)
+  assertEquals(cem.order.totalCents, 0)
+})
+
+Deno.test("há um desconto só, em reais ou em porcentagem", () => {
+  const lines = [suporte]
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines,
+      reaisCents: 100,
+      basisPoints: 1_000,
+      existing: [],
+    }),
+    {
+      ok: false,
+      message: "Use um desconto só, em reais ou em porcentagem.",
+    },
+  )
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines,
+      reaisCents: null,
+      basisPoints: null,
+      existing: [],
+    }),
+    {
+      ok: false,
+      message: "Use um desconto só, em reais ou em porcentagem.",
+    },
+  )
+})
+
+Deno.test("o rascunho não grava sem cliente e não leva pagamento, fila nem prateleira", () => {
+  assertEquals(
+    draftOrder({
+      customerId: null,
+      lines: [suporte],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+    }),
+    {
+      ok: false,
+      message: "Cadastre o cliente antes de gravar a venda.",
+    },
+  )
+
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [suporte, vaso],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  assertEquals(draft.order.status, "draft")
+  assertEquals(draft.order.confirmedOn, null)
+  assertEquals(draft.order.payments, [])
+  assertEquals(draft.order.queue, [])
+  assertEquals(draft.order.shelfMovements, [])
+  assertEquals(draft.order.discountCents, 0)
+  assertEquals(draft.order.totalCents, 666)
+})
+
+Deno.test("confirmar conserva linhas, preços e desconto", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [suporte, vaso],
+    reaisCents: null,
+    basisPoints: 1_000,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+
+  assertEquals(confirmed.order.status, "confirmed")
+  assertEquals(confirmed.order.confirmedOn, "2026-11-14T15:00:00.000Z")
+  assertEquals(
+    confirmed.order.lines.map((line) => ({
+      productId: line.productId,
+      quantity: line.quantity,
+      unitPriceCents: line.unitPriceCents,
+    })),
+    [
+      { productId: "suporte", quantity: 1, unitPriceCents: 333 },
+      { productId: "vaso", quantity: 1, unitPriceCents: 333 },
+    ],
+  )
+  assertEquals(confirmed.order.discount, { kind: "percent", basisPoints: 1_000 })
+  assertEquals(confirmed.order.discountCents, 67)
+  assertEquals(confirmed.order.totalCents, 599)
+  assertEquals(confirmed.order.payments, [])
+  assertEquals(confirmed.order.queue, [])
+  assertEquals(confirmed.order.shelfMovements, [])
+})
+
+Deno.test("linha ainda não enviada e não tirada da prateleira pode mudar ou sair", () => {
+  const changed = draftOrder({
+    customerId: "cliente-1",
+    lines: [
+      { id: "linha-1", productId: "vaso", quantity: 4, unitPriceCents: 500, staleCost: false },
+    ],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [
+      {
+        id: "linha-1",
+        productId: "suporte",
+        quantity: 1,
+        unitPriceCents: 333,
+        sentToQueue: false,
+        takenFromShelf: false,
+      },
+      {
+        id: "linha-2",
+        productId: "vaso",
+        quantity: 2,
+        unitPriceCents: 800,
+        sentToQueue: false,
+        takenFromShelf: false,
+      },
+    ],
+  })
+
+  if (!changed.ok) throw new Error(changed.message)
+  assertEquals(changed.order.lines, [
+    {
+      id: "linha-1",
+      productId: "vaso",
+      quantity: 4,
+      unitPriceCents: 500,
+      staleCost: false,
+      sentToQueue: false,
+      takenFromShelf: false,
+    },
+  ])
+  assertEquals(changed.order.totalCents, 2_000)
+})
+
+Deno.test("linha enviada ou tirada da prateleira não muda produto, quantidade nem sai", () => {
+  const existing = [
+    {
+      id: "linha-1",
+      productId: "suporte",
+      quantity: 2,
+      unitPriceCents: 333,
+      sentToQueue: true,
+      takenFromShelf: false,
+    },
+  ]
+  const base = {
+    customerId: "cliente-1",
+    reaisCents: 0,
+    basisPoints: null,
+    existing,
+  }
+  const recusa = {
+    ok: false as const,
+    message: "Essa linha já foi enviada ou saiu da prateleira.",
+  }
+
+  assertEquals(
+    draftOrder({
+      ...base,
+      lines: [{ id: "linha-1", productId: "vaso", quantity: 2, unitPriceCents: 333, staleCost: false }],
+    }),
+    recusa,
+  )
+  assertEquals(
+    draftOrder({
+      ...base,
+      lines: [{ id: "linha-1", productId: "suporte", quantity: 5, unitPriceCents: 333, staleCost: false }],
+    }),
+    recusa,
+  )
+  assertEquals(draftOrder({ ...base, lines: [] }), recusa)
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+    }),
+    {
+      ok: false,
+      message: "Inclua ao menos uma linha.",
+    },
+  )
+
+  const daPrateleira = draftOrder({
+    customerId: "cliente-1",
+    lines: [],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [{ ...existing[0], sentToQueue: false, takenFromShelf: true }],
+  })
+  assertEquals(daPrateleira.ok, false)
+})
+
+Deno.test("produto com custo desatualizado entra no pedido", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, staleCost: true }],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+  })
+
+  if (!draft.ok) throw new Error(draft.message)
+  assertEquals(draft.order.lines[0].staleCost, true)
+  assertEquals(draft.order.lines[0].productId, "suporte")
+  assertEquals(draft.order.totalCents, 333)
+})
+
+Deno.test("a última venda é o pedido confirmado mais recente que não foi cancelado", () => {
+  assertEquals(
+    lastSale([
+      { id: "rascunho", status: "draft", confirmedOn: "2026-11-20T12:00:00.000Z" },
+      { id: "cancelado", status: "canceled", confirmedOn: "2026-11-18T12:00:00.000Z" },
+      { id: "antiga", status: "confirmed", confirmedOn: "2026-11-01T12:00:00.000Z" },
+      { id: "recente", status: "confirmed", confirmedOn: "2026-11-10T09:00:00.000Z" },
+      { id: "mesmo-dia", status: "confirmed", confirmedOn: "2026-11-10T15:00:00.000Z" },
+    ]),
+    { id: "mesmo-dia", confirmedOn: "2026-11-10T15:00:00.000Z" },
+  )
+  assertEquals(lastSale([{ id: "rascunho", status: "draft", confirmedOn: null }]), null)
 })
 
 Deno.test("o webhook de teste e o evento que não é métrica não sincronizam", () => {

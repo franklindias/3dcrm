@@ -1,0 +1,185 @@
+"use server"
+
+import { FunctionsHttpError } from "@supabase/supabase-js"
+import { revalidatePath } from "next/cache"
+import { redirect } from "next/navigation"
+import { prepareCustomer, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
+import { createClient } from "@/lib/supabase/server"
+import { parsePercentToBasisPoints, parseReaisToCents } from "@/lib/money"
+
+export type OrderFormState = { error: string } | null
+
+type OrderLinePayload = {
+  id: number | null
+  productId: number
+  quantity: number
+  unitPriceCents: number
+  staleCost: boolean
+}
+
+async function requireSession() {
+  const supabase = await createClient()
+  const { data } = await supabase.auth.getClaims()
+  if (!data?.claims) redirect("/entrar")
+  const { data: sessionData } = await supabase.auth.getSession()
+  const accessToken = sessionData.session?.access_token
+  if (!accessToken) redirect("/entrar")
+  return { supabase, accessToken }
+}
+
+async function invokeError(error: unknown): Promise<string> {
+  if (error instanceof FunctionsHttpError && error.context instanceof Response) {
+    try {
+      const payload = (await error.context.json()) as { error?: unknown }
+      if (typeof payload.error === "string" && payload.error.trim()) return payload.error
+    } catch {
+      return "Não foi possível salvar o pedido."
+    }
+  }
+  return "Não foi possível salvar o pedido."
+}
+
+function birthdayFromForm(formData: FormData): BirthdayDraft | null {
+  const dayRaw = String(formData.get("birthday_day") ?? "").trim()
+  const monthRaw = String(formData.get("birthday_month") ?? "").trim()
+  if (!dayRaw && !monthRaw) return null
+  return {
+    day: dayRaw ? Number(dayRaw) : null,
+    month: monthRaw ? Number(monthRaw) : null,
+  }
+}
+
+function parseQuantity(raw: string): number | null {
+  const cleaned = raw.trim()
+  if (!/^[1-9]\d*$/.test(cleaned)) return null
+  const value = Number(cleaned)
+  if (!Number.isSafeInteger(value) || value < 1) return null
+  return value
+}
+
+function readLines(formData: FormData): OrderLinePayload[] | { error: string } {
+  const ids = formData.getAll("line_id").map((value) => String(value).trim())
+  const products = formData.getAll("line_product").map((value) => String(value).trim())
+  const quantities = formData.getAll("line_quantity").map((value) => String(value))
+  const prices = formData.getAll("line_price").map((value) => String(value))
+  if (products.length === 0 || products.length !== quantities.length || products.length !== prices.length) {
+    return { error: "Inclua ao menos uma linha." }
+  }
+
+  const lines: OrderLinePayload[] = []
+  for (let index = 0; index < products.length; index += 1) {
+    const productId = Number(products[index])
+    const quantity = parseQuantity(quantities[index] ?? "")
+    const unitPriceCents = parseReaisToCents(prices[index] ?? "")
+    if (!Number.isInteger(productId) || productId <= 0) return { error: "Escolha um produto da loja." }
+    if (quantity == null) return { error: "Informe a quantidade da linha." }
+    if (unitPriceCents == null) return { error: "Informe o preço da linha. Exemplo: 3,33." }
+    const idRaw = ids[index] ?? ""
+    const id = idRaw ? Number(idRaw) : null
+    if (idRaw && (!Number.isInteger(id) || (id ?? 0) <= 0)) return { error: "Não foi possível salvar o pedido." }
+    lines.push({
+      id,
+      productId,
+      quantity,
+      unitPriceCents,
+      staleCost: String(formData.getAll("line_stale")[index] ?? "") === "true",
+    })
+  }
+  return lines
+}
+
+function readId(data: unknown, key: "orderId" | "customerId"): number | null {
+  if (!data || typeof data !== "object" || !(key in data)) return null
+  const value = (data as Record<string, unknown>)[key]
+  const id = typeof value === "number" ? value : Number(value)
+  if (!Number.isInteger(id) || id <= 0) return null
+  return id
+}
+
+export async function saveOrder(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
+  const acao = String(formData.get("acao") ?? "salvar")
+  if (acao !== "salvar" && acao !== "confirmar") return { error: "Não foi possível salvar o pedido." }
+
+  const orderRaw = String(formData.get("order_id") ?? "").trim()
+  const orderId = orderRaw ? Number(orderRaw) : null
+  if (orderRaw && (!Number.isInteger(orderId) || (orderId ?? 0) <= 0)) {
+    return { error: "Não foi possível salvar o pedido." }
+  }
+
+  const mode = String(formData.get("customer_mode") ?? "")
+  let customerId: number | null = null
+  let customer: { name: string; phone: string; birthday: BirthdayDraft | null } | null = null
+  if (orderId == null && mode === "new") {
+    const prepared = prepareCustomer({
+      name: String(formData.get("name") ?? ""),
+      phone: String(formData.get("phone") ?? ""),
+      birthday: birthdayFromForm(formData),
+    })
+    if (!prepared.ok) return { error: prepared.message }
+    customer = prepared.customer
+  } else if (orderId == null) {
+    const rawCustomer = String(formData.get("customer_id") ?? "").trim()
+    customerId = rawCustomer ? Number(rawCustomer) : null
+    if (!Number.isInteger(customerId) || (customerId ?? 0) <= 0) {
+      return { error: "Cadastre o cliente antes de gravar a venda." }
+    }
+  } else {
+    const rawCustomer = String(formData.get("customer_id") ?? "").trim()
+    customerId = rawCustomer ? Number(rawCustomer) : null
+  }
+
+  const lines = readLines(formData)
+  if ("error" in lines) return lines
+
+  const kind = String(formData.get("discount_kind") ?? "")
+  const discountRaw = String(formData.get("discount_value") ?? "")
+  let reaisCents: number | null = null
+  let basisPoints: number | null = null
+  if (kind === "reais") {
+    reaisCents = discountRaw.trim() ? parseReaisToCents(discountRaw) : 0
+    if (reaisCents == null) return { error: "Informe o desconto em reais. Exemplo: 10,00." }
+  } else if (kind === "percent") {
+    basisPoints = discountRaw.trim() ? parsePercentToBasisPoints(discountRaw) : 0
+    if (basisPoints == null) return { error: "Informe a porcentagem. Exemplo: 10 ou 10,5." }
+  } else {
+    return { error: "Use um desconto só, em reais ou em porcentagem." }
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const headers = { Authorization: `Bearer ${accessToken}` }
+  const { data, error } = await supabase.functions.invoke("orders", {
+    body: {
+      action: "save",
+      orderId,
+      customerId,
+      customer,
+      lines,
+      reaisCents,
+      basisPoints,
+    },
+    headers,
+  })
+  if (error) return { error: await invokeError(error) }
+
+  const savedId = readId(data, "orderId")
+  const savedCustomerId = readId(data, "customerId") ?? customerId
+  if (savedId == null) return { error: "Não foi possível salvar o pedido." }
+
+  if (acao === "confirmar") {
+    const confirmed = await supabase.functions.invoke("orders", {
+      body: { action: "confirm", orderId: savedId },
+      headers,
+    })
+    if (confirmed.error) {
+      revalidatePath("/pedidos")
+      revalidatePath(`/pedidos/${savedId}`)
+      if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
+      redirect(`/pedidos/${savedId}?erro=confirmar`)
+    }
+  }
+
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${savedId}`)
+  if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
+  redirect(`/pedidos/${savedId}?aviso=${acao === "confirmar" ? "confirmado" : "salvo"}`)
+}

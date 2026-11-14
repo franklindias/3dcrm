@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import { ArchiveForm } from "@/app/(loja)/clientes/archive-form"
 import { formatBirthday } from "@/app/(loja)/clientes/months"
 import { readCustomer } from "@/app/(loja)/clientes/read"
+import { formatConfirmedAt, readLastSale } from "@/app/(loja)/pedidos/read"
 
 type PageProps = {
   params: Promise<{ id: string }>
@@ -19,7 +20,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function Page({ params, searchParams }: PageProps) {
   const { id } = await params
   const { aviso } = await searchParams
-  const read = await readCustomer(id)
+  const [read, last] = await Promise.all([readCustomer(id), readLastSale(id)])
   if (read.error) {
     return (
       <article className="enter max-w-[720px]">
@@ -60,6 +61,20 @@ export default async function Page({ params, searchParams }: PageProps) {
         <div className="grid grid-cols-[8rem_1fr] gap-4 border-b border-line py-3">
           <dt className="text-muted">Aniversário</dt>
           <dd className="text-ink">{formatBirthday(customer.birthday)}</dd>
+        </div>
+        <div className="grid grid-cols-[8rem_1fr] gap-4 border-b border-line py-3">
+          <dt className="text-muted">Última venda</dt>
+          <dd className="text-ink">
+            {last.error ? (
+              last.error
+            ) : last.sale ? (
+              <Link href={`/pedidos/${last.sale.id}`} className="underline decoration-line underline-offset-4">
+                {formatConfirmedAt(last.sale.confirmedOn)}
+              </Link>
+            ) : (
+              "Nenhuma venda confirmada."
+            )}
+          </dd>
         </div>
       </dl>
       {customer.archived ? null : <ArchiveForm id={customer.id} />}
