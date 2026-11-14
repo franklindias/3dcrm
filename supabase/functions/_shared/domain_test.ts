@@ -21,9 +21,14 @@ import {
   receivedCents,
   recordPayment,
   takeLineFromShelf,
+  upcomingBirthdays,
   listSkus,
   metricView,
+  panelFigures,
+  panelWindow,
   purchaseSku,
+  shelvesBelowMinimum,
+  shopCalendarDate,
   recordFilamentPurchase,
   setSkuMinimum,
   snapshotsFromZernio,
@@ -1534,6 +1539,118 @@ Deno.test("produto arquivado sai da venda nova e o pedido antigo conserva nome e
       { name: "Suporte renomeado", unitPriceCents: 9_900, archived: true },
     ),
     { productName: "Suporte de câmera", unitPriceCents: 4_500 },
+  )
+})
+
+Deno.test("o período soma vendido, recebido, a receber e gastos em centavos", () => {
+  // Novembro de 2026, do dia 1 ao dia 30.
+  // Vendido fica em 23000: o confirmado de 15000 e o pronto de 8000.
+  // O cancelado, o rascunho e o pedido de outubro ficam de fora.
+  // Recebido fica em 4500: 6000 do dia 10 menos a devolução de 1500.
+  // O pagamento de outubro fica de fora.
+  // A receber fica em 17000: 9000 do confirmado e 8000 do pronto.
+  // O saldo do pedido de outubro não entra.
+  // Gastos ficam em 35500: filamento 12000, insumo 3500 e avulso 20000.
+  const figures = panelFigures({
+    start: "2026-11-01",
+    end: "2026-11-30",
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
+      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0 },
+      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0 },
+      { status: "confirmed", confirmedOn: "2026-10-20", totalCents: 9000, paidCents: 3000 },
+    ],
+    payments: [
+      { on: "2026-11-10", amountCents: 6000 },
+      { on: "2026-11-12", amountCents: -1500 },
+      { on: "2026-10-20", amountCents: 4500 },
+    ],
+    filamentPurchases: [
+      { on: "2026-11-01", amountCents: 12000 },
+      { on: "2026-10-31", amountCents: 9999 },
+    ],
+    supplyPurchases: [
+      { on: "2026-11-30", amountCents: 3500 },
+      { on: "2026-12-01", amountCents: 1111 },
+    ],
+    looseExpenses: [
+      { on: "2026-11-13", amountCents: 20000 },
+    ],
+  })
+
+  assertEquals(figures.soldCents, 23000)
+  assertEquals(figures.receivedCents, 4500)
+  assertEquals(figures.receivableCents, 17000)
+  assertEquals(figures.spentCents, 35500)
+})
+
+Deno.test("trocar o dia troca vendido, recebido, a receber e gastos", () => {
+  const books = {
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
+      { status: "delivered", confirmedOn: "2026-11-14", totalCents: 4200, paidCents: 1000 },
+    ],
+    payments: [
+      { on: "2026-11-10", amountCents: 6000 },
+      { on: "2026-11-14", amountCents: -1500 },
+    ],
+    filamentPurchases: [{ on: "2026-11-14", amountCents: 7000 }],
+    supplyPurchases: [{ on: "2026-11-10", amountCents: 3500 }],
+    looseExpenses: [{ on: "2026-11-14", amountCents: 900 }],
+  }
+  const month = panelFigures({ start: "2026-11-01", end: "2026-11-30", ...books })
+  const day = panelFigures({ start: "2026-11-14", end: "2026-11-14", ...books })
+
+  assertEquals(month.soldCents, 27200)
+  assertEquals(month.receivedCents, 4500)
+  assertEquals(month.receivableCents, 20200)
+  assertEquals(month.spentCents, 11400)
+  assertEquals(day.soldCents, 12200)
+  assertEquals(day.receivedCents, -1500)
+  assertEquals(day.receivableCents, 11200)
+  assertEquals(day.spentCents, 7900)
+})
+
+Deno.test("hoje, 7 dias e o mês seguem o calendário de São Paulo", () => {
+  const beforeMidnight = new Date("2026-11-01T02:30:00.000Z")
+  assertEquals(shopCalendarDate(beforeMidnight), "2026-10-31")
+  assertEquals(panelWindow("today", beforeMidnight), { start: "2026-10-31", end: "2026-10-31" })
+  assertEquals(panelWindow("seven_days", beforeMidnight), { start: "2026-10-25", end: "2026-10-31" })
+  assertEquals(panelWindow("month", beforeMidnight), { start: "2026-10-01", end: "2026-10-31" })
+
+  const february = new Date("2026-03-01T02:30:00.000Z")
+  assertEquals(shopCalendarDate(february), "2026-02-28")
+  assertEquals(panelWindow("seven_days", february), { start: "2026-02-22", end: "2026-02-28" })
+  assertEquals(panelWindow("month", february), { start: "2026-02-01", end: "2026-02-28" })
+
+  const leapDay = new Date("2028-02-29T15:00:00.000Z")
+  assertEquals(shopCalendarDate(leapDay), "2028-02-29")
+  assertEquals(panelWindow("month", leapDay), { start: "2028-02-01", end: "2028-02-29" })
+})
+
+Deno.test("aniversário entra nos próximos 7 dias, inclusive a virada do ano", () => {
+  const people = [
+    { name: "Cliente do suporte", day: 28, month: 12 },
+    { name: "Cliente do gancho", day: 3, month: 1 },
+    { name: "Cliente da base", day: 4, month: 1 },
+    { name: "Cliente da mesa", day: 27, month: 12 },
+  ]
+  assertEquals(
+    upcomingBirthdays(people, "2026-12-28").map((person) => person.name),
+    ["Cliente do suporte", "Cliente do gancho"],
+  )
+})
+
+Deno.test("prateleira abaixo do mínimo aparece e a no mínimo não", () => {
+  assertEquals(
+    shelvesBelowMinimum([
+      { name: "Suporte de câmera", quantity: 1, minimum: 4 },
+      { name: "Gancho", quantity: 4, minimum: 4 },
+      { name: "Clip", quantity: 2, minimum: null },
+    ]),
+    [{ name: "Suporte de câmera", quantity: 1, minimum: 4 }],
   )
 })
 

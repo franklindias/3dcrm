@@ -63,7 +63,35 @@ export async function adjustShelfAction(
 
   revalidatePath(`/produtos/${productId}`)
   revalidatePath("/produtos")
+  revalidatePath("/painel")
   redirect(`/produtos/${productId}?ok=ajustada`)
+}
+
+export async function setShelfMinimumAction(
+  _state: ShelfFormState,
+  formData: FormData,
+): Promise<ShelfFormState> {
+  const productId = productIdOf(formData)
+  const raw = String(formData.get("minimum") ?? "").trim()
+  const minimum = Number(raw)
+  if (productId == null) return { error: "Escolha um produto da loja." }
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(minimum) || minimum < 0) {
+    return { error: "Informe o mínimo da prateleira." }
+  }
+
+  const { supabase } = await requireSession()
+  const { data, error } = await supabase
+    .from("shelf_stock")
+    .update({ minimum })
+    .eq("product_id", productId)
+    .select("product_id")
+
+  if (error) return { error: "Não foi possível marcar o mínimo." }
+  if (!data || data.length === 0) return { error: "Ajuste a prateleira antes de marcar o mínimo." }
+
+  revalidatePath(`/produtos/${productId}`)
+  revalidatePath("/painel")
+  redirect(`/produtos/${productId}?ok=minimo`)
 }
 
 export async function archiveProductAction(

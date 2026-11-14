@@ -13,6 +13,7 @@ const notices: Record<string, string> = {
   salvo: "Produto salvo",
   recalculado: "Preço recalculado",
   ajustada: "Prateleira ajustada",
+  minimo: "Mínimo marcado",
   arquivado: "Produto arquivado",
 }
 

@@ -1,7 +1,12 @@
 "use client"
 
 import { useActionState, useEffect, useRef } from "react"
-import { adjustShelfAction, archiveProductAction, type ShelfFormState } from "@/app/(loja)/produtos/shelf-actions"
+import {
+  adjustShelfAction,
+  archiveProductAction,
+  setShelfMinimumAction,
+  type ShelfFormState,
+} from "@/app/(loja)/produtos/shelf-actions"
 import type { Availability } from "@/app/(loja)/produtos/read"
 
 function Feedback({ state }: { state: ShelfFormState }) {
@@ -24,14 +29,20 @@ export function ShelfPanel({
   productId,
   availability,
   quantity,
+  minimum,
   archived,
 }: {
   productId: number
   availability: Availability
   quantity: number
+  minimum: number | null
   archived: boolean
 }) {
   const [adjustState, adjustAction, adjustPending] = useActionState<ShelfFormState, FormData>(adjustShelfAction, null)
+  const [minimumState, minimumAction, minimumPending] = useActionState<ShelfFormState, FormData>(
+    setShelfMinimumAction,
+    null,
+  )
   const [archiveState, archiveAction, archivePending] = useActionState<ShelfFormState, FormData>(
     archiveProductAction,
     null,
@@ -88,6 +99,38 @@ export function ShelfPanel({
             aria-busy={adjustPending}
           >
             {adjustPending ? "Ajustando…" : "Ajustar prateleira"}
+          </button>
+        </form>
+      ) : null}
+      {availability === "for_sale" && !archived ? (
+        <form action={minimumAction} className="flex max-w-[720px] flex-col gap-4 border-t border-line pt-6">
+          <input type="hidden" name="product_id" value={productId} />
+          <div className="flex flex-col gap-2">
+            <label htmlFor="prateleira-minimo" className="text-sm text-ink">
+              Mínimo
+            </label>
+            <input
+              id="prateleira-minimo"
+              name="minimum"
+              required
+              inputMode="numeric"
+              defaultValue={minimum ?? ""}
+              placeholder="4"
+              aria-describedby="prateleira-minimo-dica"
+              className="field font-mono"
+            />
+            <p id="prateleira-minimo-dica" className="text-sm text-muted">
+              O painel avisa quando a quantidade fica abaixo. Ajuste a prateleira antes, se ela ainda não existir.
+            </p>
+          </div>
+          <Feedback state={minimumState} />
+          <button
+            type="submit"
+            className="btn-primary inline-flex h-11 items-center justify-center self-start px-4 text-sm disabled:opacity-60"
+            disabled={minimumPending}
+            aria-busy={minimumPending}
+          >
+            {minimumPending ? "Marcando…" : "Marcar mínimo"}
           </button>
         </form>
       ) : null}

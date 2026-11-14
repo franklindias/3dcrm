@@ -1725,3 +1725,143 @@ export function failReplenishment(input: {
     deducted: true,
   }
 }
+
+const SHOP_TIME_ZONE = "America/Sao_Paulo"
+
+export type PanelPeriod = "today" | "seven_days" | "month"
+
+export function shopCalendarDate(instant: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: SHOP_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(instant)
+  const year = parts.find((part) => part.type === "year")?.value
+  const month = parts.find((part) => part.type === "month")?.value
+  const day = parts.find((part) => part.type === "day")?.value
+  if (!year || !month || !day) return ""
+  return `${year}-${month}-${day}`
+}
+
+function shiftCalendarDate(iso: string, days: number): string {
+  const [year, month, day] = iso.split("-").map(Number)
+  const shifted = new Date(Date.UTC(year, month - 1, day + days))
+  const nextMonth = String(shifted.getUTCMonth() + 1).padStart(2, "0")
+  const nextDay = String(shifted.getUTCDate()).padStart(2, "0")
+  return `${shifted.getUTCFullYear()}-${nextMonth}-${nextDay}`
+}
+
+export function panelWindow(period: PanelPeriod, instant: Date): { start: string; end: string } {
+  const today = shopCalendarDate(instant)
+  if (period === "today") return { start: today, end: today }
+  if (period === "seven_days") return { start: shiftCalendarDate(today, -6), end: today }
+  const [year, month] = today.split("-").map(Number)
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const paddedMonth = String(month).padStart(2, "0")
+  return {
+    start: `${year}-${paddedMonth}-01`,
+    end: `${year}-${paddedMonth}-${String(last).padStart(2, "0")}`,
+  }
+}
+
+export type PanelBirthday = {
+  name: string
+  day: number
+  month: number
+}
+
+export function upcomingBirthdays<T extends PanelBirthday>(people: readonly T[], today: string): T[] {
+  const dates: { month: number; day: number; order: number }[] = []
+  for (let offset = 0; offset < 7; offset += 1) {
+    const [year, month, day] = shiftCalendarDate(today, offset).split("-")
+    if (!year || !month || !day) continue
+    dates.push({ month: Number(month), day: Number(day), order: offset })
+  }
+
+  const ranked = people.flatMap((person) => {
+    const match = dates.find((date) => date.month === person.month && date.day === person.day)
+    if (!match) return []
+    return [{ person, order: match.order }]
+  })
+  ranked.sort((left, right) =>
+    left.order - right.order || left.person.name.localeCompare(right.person.name, "pt-BR")
+  )
+  return ranked.map((item) => item.person)
+}
+
+export type PanelMoney = {
+  on: string
+  amountCents: number
+}
+
+export type PanelOrder = {
+  status: string
+  confirmedOn: string | null
+  totalCents: number
+  paidCents: number
+}
+
+export type PanelFigures = {
+  soldCents: number
+  receivedCents: number
+  receivableCents: number
+  spentCents: number
+}
+
+function moneyInWindow(rows: readonly PanelMoney[], start: string, end: string): number {
+  let total = 0
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.amountCents)) continue
+    if (row.on < start || row.on > end) continue
+    total += row.amountCents
+  }
+  return total
+}
+
+export function panelFigures(input: {
+  start: string
+  end: string
+  orders: readonly PanelOrder[]
+  payments: readonly PanelMoney[]
+  filamentPurchases: readonly PanelMoney[]
+  supplyPurchases: readonly PanelMoney[]
+  looseExpenses: readonly PanelMoney[]
+}): PanelFigures {
+  let soldCents = 0
+  let receivableCents = 0
+  for (const order of input.orders) {
+    if (order.status === "draft" || order.status === "canceled") continue
+    const confirmedOn = order.confirmedOn
+    if (confirmedOn == null || confirmedOn < input.start || confirmedOn > input.end) continue
+    if (!Number.isSafeInteger(order.totalCents) || !Number.isSafeInteger(order.paidCents)) continue
+    soldCents += order.totalCents
+    receivableCents += order.totalCents - order.paidCents
+  }
+
+  return {
+    soldCents,
+    receivedCents: moneyInWindow(input.payments, input.start, input.end),
+    receivableCents,
+    spentCents: moneyInWindow(input.filamentPurchases, input.start, input.end)
+      + moneyInWindow(input.supplyPurchases, input.start, input.end)
+      + moneyInWindow(input.looseExpenses, input.start, input.end),
+  }
+}
+
+export type ShelfLevel = {
+  name: string
+  quantity: number
+  minimum: number | null
+}
+
+export function shelvesBelowMinimum(
+  shelves: readonly ShelfLevel[],
+): { name: string; quantity: number; minimum: number }[] {
+  return shelves.flatMap((shelf) => {
+    if (shelf.minimum == null) return []
+    if (!Number.isSafeInteger(shelf.quantity) || !Number.isSafeInteger(shelf.minimum)) return []
+    if (shelf.quantity >= shelf.minimum) return []
+    return [{ name: shelf.name, quantity: shelf.quantity, minimum: shelf.minimum }]
+  })
+}

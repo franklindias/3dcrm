@@ -62,6 +62,7 @@ export type ProductDraft = {
   skus: Choice[]
   files: ProductFileItem[]
   shelfQuantity: number
+  shelfMinimum: number | null
   archived: boolean
 }
 
@@ -270,7 +271,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
 
   const shelfQuery = productId == null
     ? Promise.resolve({ data: null, error: null })
-    : supabase.from("shelf_stock").select("quantity").eq("product_id", productId).maybeSingle()
+    : supabase.from("shelf_stock").select("quantity, minimum").eq("product_id", productId).maybeSingle()
 
   const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, averagesResult, filesResult, shelfResult] =
     await Promise.all([
@@ -386,6 +387,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
       printers,
       skus,
       shelfQuantity: asInt(shelfResult.data?.quantity) ?? 0,
+      shelfMinimum: asInt(shelfResult.data?.minimum),
       archived: product?.archived_at != null,
       files: (filesResult.data ?? []).flatMap((row) => {
         const id = asInt(row.id)

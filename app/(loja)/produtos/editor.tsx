@@ -53,6 +53,7 @@ export async function ProductEditor({
           productId={draft.productId}
           availability={draft.availability}
           quantity={draft.shelfQuantity}
+          minimum={draft.shelfMinimum}
           archived={draft.archived}
         />
       ) : null}
