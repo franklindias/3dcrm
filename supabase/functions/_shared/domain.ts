@@ -962,6 +962,24 @@ export function acceptProductFile(file: { name: string; bytes: number }): Produc
   return { accepted: true }
 }
 
+export type DownloadableFile = {
+  id: string
+  name: string
+}
+
+export function downloadableFiles(
+  files: readonly { id: string; name: string }[],
+): DownloadableFile[] {
+  const shown: DownloadableFile[] = []
+  for (const file of files) {
+    const id = file.id.trim()
+    const name = file.name.trim()
+    if (!id || !name) continue
+    shown.push({ id, name })
+  }
+  return shown
+}
+
 function productFileExtension(name: string): string {
   const trimmed = name.trim()
   const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
