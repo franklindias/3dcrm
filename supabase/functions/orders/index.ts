@@ -5,8 +5,10 @@ import {
   customersForNewSale,
   draftOrder,
   prepareCustomer,
+  recordPayment,
   type ExistingOrderItem,
   type OrderItemInput,
+  type Payment,
 } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -28,6 +30,11 @@ const knownErrors = [
   "Esse pedido já está confirmado.",
   "Não foi possível confirmar o pedido.",
   "Não foi possível salvar o pedido.",
+  "O rascunho não recebe pagamento.",
+  "Escolha pix, dinheiro ou cartão.",
+  "Informe o valor do pagamento.",
+  "O total não pode ficar menor do que já foi pago.",
+  "Não foi possível lançar o pagamento.",
 ]
 
 const lineSchema = z.object({
@@ -59,9 +66,16 @@ const requestBody = z.union([
     action: z.literal("confirm"),
     orderId: z.number().int().positive(),
   }),
+  z.object({
+    action: z.literal("pay"),
+    orderId: z.number().int().positive(),
+    method: z.string(),
+    amountCents: z.number().int(),
+  }),
 ])
 
 type SaveCommand = Extract<z.infer<typeof requestBody>, { action: "save" }>
+type PayCommand = Extract<z.infer<typeof requestBody>, { action: "pay" }>
 
 type OrderRow = {
   id: number | string
@@ -82,12 +96,17 @@ type LineRow = {
   taken_from_shelf: boolean
 }
 
+type PaymentRow = {
+  method: string
+  amount_cents: number | string
+}
+
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
 }
 
-function publicMessage(message: string): string {
-  return knownErrors.find((item) => message.includes(item)) ?? "Não foi possível salvar o pedido."
+function publicMessage(message: string, fallback = "Não foi possível salvar o pedido."): string {
+  return knownErrors.find((item) => message.includes(item)) ?? fallback
 }
 
 function asInt(value: number | string | null | undefined, label: string): number {
@@ -131,14 +150,18 @@ function existingLine(row: LineRow): ExistingOrderItem {
   }
 }
 
-async function loadOrder(supabase: SupabaseClient, orderId: number): Promise<{ order: OrderRow; lines: LineRow[] }> {
+async function loadOrder(
+  supabase: SupabaseClient,
+  orderId: number,
+  label = "Não foi possível salvar o pedido.",
+): Promise<{ order: OrderRow; lines: LineRow[] }> {
   const { data, error } = await supabase
     .from("orders")
     .select("id, customer_id, status, confirmed_at, discount_kind, discount_cents, discount_bps")
     .eq("id", orderId)
     .maybeSingle()
 
-  if (error || !data) throw new Error("Não foi possível salvar o pedido.")
+  if (error || !data) throw new Error(label)
 
   const { data: lines, error: lineError } = await supabase
     .from("order_items")
@@ -146,8 +169,25 @@ async function loadOrder(supabase: SupabaseClient, orderId: number): Promise<{ o
     .eq("order_id", orderId)
     .order("position", { ascending: true })
 
-  if (lineError || !lines) throw new Error("Não foi possível salvar o pedido.")
+  if (lineError || !lines) throw new Error(label)
   return { order: data as OrderRow, lines: lines as LineRow[] }
+}
+
+async function loadPayments(supabase: SupabaseClient, orderId: number, label: string): Promise<Payment[]> {
+  const { data, error } = await supabase
+    .from("payments")
+    .select("method, amount_cents")
+    .eq("order_id", orderId)
+    .order("id", { ascending: true })
+
+  if (error || !data) throw new Error(label)
+  return (data as PaymentRow[]).map((row) => {
+    if (row.method !== "pix" && row.method !== "cash" && row.method !== "card") throw new Error(label)
+    return {
+      method: row.method,
+      amountCents: asInt(row.amount_cents, label),
+    }
+  })
 }
 
 async function assertProducts(supabase: SupabaseClient, productIds: number[]): Promise<void> {
@@ -170,6 +210,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
   let status: "draft" | "confirmed" = "draft"
   let confirmedOn: string | null = null
   let existing: ExistingOrderItem[] = []
+  let payments: Payment[] = []
   let createCustomer: {
     name: string
     phone: string
@@ -186,6 +227,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
     confirmedOn = loaded.order.confirmed_at ? new Date(loaded.order.confirmed_at).toISOString() : null
     customerId = String(loaded.order.customer_id)
     existing = loaded.lines.map(existingLine)
+    payments = await loadPayments(supabase, command.orderId, "Não foi possível salvar o pedido.")
   } else if (command.customer) {
     const prepared = prepareCustomer(command.customer)
     if (!prepared.ok) throw new Error(prepared.message)
@@ -230,6 +272,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
     existing,
     status,
     confirmedOn,
+    payments,
   })
   if (!decision.ok) throw new Error(decision.message)
 
@@ -249,6 +292,46 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
 
   if (error) throw new Error(error.message)
   return json(data)
+}
+
+async function pay(supabase: SupabaseClient, command: PayCommand): Promise<Response> {
+  const label = "Não foi possível lançar o pagamento."
+  const loaded = await loadOrder(supabase, command.orderId, label)
+  if (loaded.order.status !== "draft" && loaded.order.status !== "confirmed") throw new Error(label)
+  const status = loaded.order.status === "confirmed" ? "confirmed" : "draft"
+
+  const reaisCents = loaded.order.discount_kind === "reais"
+    ? asInt(loaded.order.discount_cents, label)
+    : null
+  const basisPoints = loaded.order.discount_kind === "percent"
+    ? asInt(loaded.order.discount_bps, label)
+    : null
+  const decision = draftOrder({
+    customerId: String(loaded.order.customer_id),
+    lines: loaded.lines.map(lineInput),
+    reaisCents,
+    basisPoints,
+    existing: loaded.lines.map(existingLine),
+    status,
+    confirmedOn: loaded.order.confirmed_at ? new Date(loaded.order.confirmed_at).toISOString() : null,
+    payments: await loadPayments(supabase, command.orderId, label),
+  })
+  if (!decision.ok) throw new Error(decision.message)
+
+  const recorded = recordPayment(decision.order, {
+    method: command.method,
+    amountCents: command.amountCents,
+  })
+  if (!recorded.ok) throw new Error(recorded.message)
+
+  const payment = recorded.order.payments[recorded.order.payments.length - 1]
+  const { error } = await supabase.from("payments").insert({
+    order_id: command.orderId,
+    method: payment.method,
+    amount_cents: payment.amountCents,
+  })
+  if (error) throw new Error(error.message)
+  return json({ orderId: command.orderId })
 }
 
 async function confirm(supabase: SupabaseClient, orderId: number): Promise<Response> {
@@ -310,10 +393,14 @@ Deno.serve(async (req) => {
 
   try {
     if (parsed.data.action === "confirm") return await confirm(supabase, parsed.data.orderId)
+    if (parsed.data.action === "pay") return await pay(supabase, parsed.data)
     return await save(supabase, parsed.data)
   } catch (error) {
     const message = error instanceof Error ? error.message : ""
     const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500
-    return json({ error: publicMessage(message) }, status)
+    const fallback = parsed.data.action === "pay"
+      ? "Não foi possível lançar o pagamento."
+      : "Não foi possível salvar o pedido."
+    return json({ error: publicMessage(message, fallback) }, status)
   }
 })

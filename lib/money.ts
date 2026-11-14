@@ -16,6 +16,17 @@ export function formatDate(iso: string): string {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, day)))
 }
 
+export function parseSignedReaisToCents(raw: string): number | null {
+  const trimmed = raw.trim().replace(/\s/g, "").replace(/^R\$/i, "")
+  if (!trimmed) return null
+  const negative = trimmed.startsWith("-")
+  const body = negative ? trimmed.slice(1) : trimmed
+  if (!body) return null
+  const cents = parseReaisToCents(body)
+  if (cents == null) return null
+  return negative ? -cents : cents
+}
+
 export function parseReaisToCents(raw: string): number | null {
   const cleaned = raw.trim().replace(/\s/g, "").replace(/^R\$/i, "")
   if (!cleaned) return null

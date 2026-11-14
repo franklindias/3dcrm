@@ -577,6 +577,8 @@ const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
 const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
 const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
+const DRAFT_PAYMENT = "O rascunho não recebe pagamento."
+const BELOW_PAID = "O total não pode ficar menor do que já foi pago."
 const PERCENT_SCALE = 10_000
 
 export type OrderItemInput = {
@@ -610,6 +612,15 @@ export type OrderItem = {
   takenFromShelf: boolean
 }
 
+export const paymentMethods = ["pix", "cash", "card"] as const
+
+export type PaymentMethod = (typeof paymentMethods)[number]
+
+export type Payment = {
+  method: PaymentMethod
+  amountCents: number
+}
+
 export type Order = {
   status: "draft" | "confirmed"
   customerId: string
@@ -619,7 +630,7 @@ export type Order = {
   discountCents: number
   totalCents: number
   confirmedOn: string | null
-  payments: readonly []
+  payments: Payment[]
   queue: readonly []
   shelfMovements: readonly []
 }
@@ -717,6 +728,7 @@ export function draftOrder(input: {
   existing: readonly ExistingOrderItem[]
   status?: "draft" | "confirmed"
   confirmedOn?: string | null
+  payments?: readonly Payment[]
 }): OrderDecision {
   const customerId = input.customerId?.trim() ?? ""
   if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
@@ -770,6 +782,13 @@ export function draftOrder(input: {
   if (!priced.ok) return priced
 
   const status = input.status ?? "draft"
+  const payments = (input.payments ?? []).map((payment) => ({ ...payment }))
+  if (status !== "confirmed" && payments.length > 0) {
+    return { ok: false, message: DRAFT_PAYMENT }
+  }
+  const covered = totalCoversReceived(priced.totalCents, receivedCents(payments))
+  if (!covered.ok) return covered
+
   return {
     ok: true,
     order: {
@@ -781,7 +800,62 @@ export function draftOrder(input: {
       discountCents: priced.discountCents,
       totalCents: priced.totalCents,
       confirmedOn: status === "confirmed" ? input.confirmedOn ?? null : null,
-      ...emptyMovement(),
+      payments,
+      queue: [],
+      shelfMovements: [],
+    },
+  }
+}
+
+const PAYMENT_METHOD = "Escolha pix, dinheiro ou cartão."
+const PAYMENT_AMOUNT = "Informe o valor do pagamento."
+
+function isPaymentMethod(method: string): method is PaymentMethod {
+  return (paymentMethods as readonly string[]).includes(method)
+}
+
+export function receivedCents(payments: readonly { amountCents: number }[]): number {
+  let received = 0
+  for (const payment of payments) received += payment.amountCents
+  return received
+}
+
+export function orderBalanceCents(order: {
+  totalCents: number
+  payments: readonly { amountCents: number }[]
+}): number {
+  return order.totalCents - receivedCents(order.payments)
+}
+
+export function totalCoversReceived(
+  totalCents: number,
+  received: number,
+): { ok: true } | { ok: false; message: string } {
+  if (!wholeNumber(totalCents) || !wholeNumber(received) || totalCents < received) {
+    return { ok: false, message: BELOW_PAID }
+  }
+  return { ok: true }
+}
+
+export function recordPayment(
+  order: Order,
+  input: { method: string; amountCents: number },
+): OrderDecision {
+  if (order.status !== "confirmed") {
+    return { ok: false, message: DRAFT_PAYMENT }
+  }
+  if (!isPaymentMethod(input.method)) {
+    return { ok: false, message: PAYMENT_METHOD }
+  }
+  if (!wholeNumber(input.amountCents) || input.amountCents === 0) {
+    return { ok: false, message: PAYMENT_AMOUNT }
+  }
+  return {
+    ok: true,
+    order: {
+      ...order,
+      lines: order.lines.map((line) => ({ ...line })),
+      payments: [...order.payments, { method: input.method, amountCents: input.amountCents }],
     },
   }
 }

@@ -8,6 +8,9 @@ import {
   confirmOrder,
   draftOrder,
   lastSale,
+  orderBalanceCents,
+  receivedCents,
+  recordPayment,
   listSkus,
   metricView,
   purchaseSku,
@@ -909,6 +912,148 @@ Deno.test("a última venda é o pedido confirmado mais recente que não foi canc
     { id: "mesmo-dia", confirmedOn: "2026-11-10T15:00:00.000Z" },
   )
   assertEquals(lastSale([{ id: "rascunho", status: "draft", confirmedOn: null }]), null)
+})
+
+Deno.test("o rascunho não recebe pagamento", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+
+  assertEquals(recordPayment(draft.order, { method: "pix", amountCents: 400 }), {
+    ok: false,
+    message: "O rascunho não recebe pagamento.",
+  })
+  assertEquals(draft.order.payments, [])
+})
+
+Deno.test("a entrada é um pagamento menor e o saldo desconta cada meio", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  // Total depois do desconto: 1.500. Entrada de 400 no pix e 100 em dinheiro.
+  assertEquals(confirmed.order.totalCents, 1_500)
+
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+
+  assertEquals(cash.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+  ])
+  assertEquals(receivedCents(cash.order.payments), 500)
+  assertEquals(orderBalanceCents(cash.order), 1_000)
+})
+
+Deno.test("preço ou desconto não deixam o total menor do que já foi pago", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+
+  const recusa = {
+    ok: false as const,
+    message: "O total não pode ficar menor do que já foi pago.",
+  }
+  // Preço de 400, sem desconto: total 400, já pago 500.
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [{ ...suporte, unitPriceCents: 400 }],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+      status: "confirmed",
+      confirmedOn: cash.order.confirmedOn,
+      payments: cash.order.payments,
+    }),
+    recusa,
+  )
+  // Desconto de 1.600 sobre 2.000: total 400, já pago 500.
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      lines: [{ ...suporte, unitPriceCents: 2_000 }],
+      reaisCents: 1_600,
+      basisPoints: null,
+      existing: [],
+      status: "confirmed",
+      confirmedOn: cash.order.confirmedOn,
+      payments: cash.order.payments,
+    }),
+    recusa,
+  )
+
+  const cobre = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 500 }],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [],
+    status: "confirmed",
+    confirmedOn: cash.order.confirmedOn,
+    payments: cash.order.payments,
+  })
+  if (!cobre.ok) throw new Error(cobre.message)
+  assertEquals(cobre.order.totalCents, 500)
+  assertEquals(orderBalanceCents(cobre.order), 0)
+  assertEquals(cobre.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+  ])
+})
+
+Deno.test("pagamento negativo reduz o recebido e aumenta o saldo", () => {
+  const draft = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+  })
+  if (!draft.ok) throw new Error(draft.message)
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const pix = recordPayment(confirmed.order, { method: "pix", amountCents: 400 })
+  if (!pix.ok) throw new Error(pix.message)
+  const cash = recordPayment(pix.order, { method: "cash", amountCents: 100 })
+  if (!cash.ok) throw new Error(cash.message)
+  assertEquals(receivedCents(cash.order.payments), 500)
+  assertEquals(orderBalanceCents(cash.order), 1_000)
+
+  const refund = recordPayment(cash.order, { method: "card", amountCents: -150 })
+  if (!refund.ok) throw new Error(refund.message)
+  // 500 de recebido menos 150 de devolução no cartão.
+  assertEquals(refund.order.payments, [
+    { method: "pix", amountCents: 400 },
+    { method: "cash", amountCents: 100 },
+    { method: "card", amountCents: -150 },
+  ])
+  assertEquals(receivedCents(refund.order.payments), 350)
+  assertEquals(orderBalanceCents(refund.order), 1_150)
 })
 
 Deno.test("o webhook de teste e o evento que não é métrica não sincronizam", () => {
