@@ -1,0 +1,318 @@
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0"
+import { z } from "npm:zod@3.25.76"
+import {
+  quoteUnit,
+  ratesForNewProduct,
+  type PriceMemory,
+  type QuoteRefusal,
+  type ShopRates,
+} from "../_shared/pricing.ts"
+
+const knownErrors = [
+  "Entre de novo para salvar o produto.",
+  "Informe o nome do produto.",
+  "Escolha se o produto está à venda ou sob encomenda.",
+  "Escolha uma impressora da loja.",
+  "Informe ao menos uma linha de filamento.",
+  "Confira as embalagens.",
+  "Escolha uma embalagem da loja.",
+  "Não foi possível salvar o produto.",
+  "Não foi possível ler os parâmetros da loja.",
+  "Não foi possível ler o filamento.",
+  "ainda não tem compra",
+  "A taxa de falha precisa ser menor que 1.",
+  "A carga tributária precisa ser menor que 1.",
+  "A vida útil da impressora precisa ser maior que zero.",
+  "Confira nome, composição e impressora.",
+  "Informe a taxa de falha como fração.",
+  "Informe a carga tributária como fração.",
+  "Informe a taxa de lucro como fração.",
+]
+
+const filamentLine = z.object({
+  type: z.string().trim().min(1).max(80),
+  color: z.string().trim().min(1).max(80),
+  grams: z.number().int().positive(),
+})
+
+const packagingLine = z.object({
+  skuId: z.number().int().positive(),
+  quantity: z.number().int().positive(),
+})
+
+const composition = {
+  productId: z.number().int().positive().nullable(),
+  name: z.string().trim().min(1).max(120),
+  availability: z.enum(["for_sale", "made_to_order"]),
+  filaments: z.array(filamentLine).min(1).max(12),
+  minutes: z.number().int().nonnegative(),
+  printerId: z.number().int().positive(),
+  packaging: z.array(packagingLine).max(12),
+  handlingMinutes: z.number().int().nonnegative(),
+}
+
+const requestBody = z.union([
+  z.object({ action: z.literal("calculate"), ...composition }),
+  z.object({
+    action: z.literal("save"),
+    ...composition,
+    baseCents: z.number().int().nonnegative().nullable(),
+  }),
+])
+
+type Command = z.infer<typeof requestBody>
+
+type DbError = { message: string }
+
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status })
+}
+
+function publicMessage(message: string, fallback: string): string {
+  const known = knownErrors.find((item) => message.includes(item))
+  if (!known) return fallback
+  if (known === "ainda não tem compra") return message
+  return known
+}
+
+function asInt(value: number | string, label: string): number {
+  const parsed = typeof value === "number" ? value : Number(value)
+  if (!Number.isSafeInteger(parsed)) throw new Error(label)
+  return parsed
+}
+
+function rateText(value: unknown): string {
+  if (typeof value === "string" && value.trim()) return value.trim()
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return String(value)
+  return "0"
+}
+
+function publishableKey(): string | null {
+  const direct = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")
+  if (direct) return direct
+  const raw = Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Record<string, string>
+    return parsed.default ?? Object.values(parsed)[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+function refusalMessage(reason: QuoteRefusal, missing: { type: string; color: string } | undefined): string {
+  if (reason === "filament_without_purchase") {
+    const name = missing ? `${missing.type} ${missing.color}` : "Esse filamento"
+    return `${name} ainda não tem compra. Lance a compra para calcular.`
+  }
+  if (reason === "failure_rate") {
+    return "A taxa de falha precisa ser menor que 1. Ajuste os parâmetros da loja."
+  }
+  if (reason === "tax_rate") {
+    return "A carga tributária precisa ser menor que 1. Ajuste os parâmetros da loja."
+  }
+  return "A vida útil da impressora precisa ser maior que zero."
+}
+
+async function storedCentsPerKg(supabase: SupabaseClient, type: string, color: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("filaments")
+    .select("average_cents_per_kg")
+    .eq("type_key", type.trim().toLocaleLowerCase("pt-BR"))
+    .eq("color_key", color.trim().toLocaleLowerCase("pt-BR"))
+    .maybeSingle()
+
+  if (error) throw new Error("Não foi possível ler o filamento.")
+  if (!data || data.average_cents_per_kg == null) return null
+  return asInt(data.average_cents_per_kg, "Não foi possível ler o filamento.")
+}
+
+async function loadPrinter(supabase: SupabaseClient, printerId: number) {
+  const { data, error } = await supabase
+    .from("printers")
+    .select("purchase_price_centavos, useful_life_hours, watts")
+    .eq("id", printerId)
+    .maybeSingle()
+
+  if (error || !data) throw new Error("Escolha uma impressora da loja.")
+  return {
+    machineCents: asInt(data.purchase_price_centavos, "Escolha uma impressora da loja."),
+    usefulLifeHours: asInt(data.useful_life_hours, "Escolha uma impressora da loja."),
+    watts: asInt(data.watts, "Escolha uma impressora da loja."),
+  }
+}
+
+async function loadShop(supabase: SupabaseClient) {
+  const { data, error } = await supabase
+    .from("shop_settings")
+    .select("kwh_centavos, failure_rate, profit_rate, tax_rate, labor_centavos_per_hour")
+    .maybeSingle()
+
+  if (error) throw new Error("Não foi possível ler os parâmetros da loja.")
+  return {
+    kwhCents: data ? asInt(data.kwh_centavos, "Não foi possível ler os parâmetros da loja.") : 0,
+    laborCentsPerHour: data ? asInt(data.labor_centavos_per_hour, "Não foi possível ler os parâmetros da loja.") : 0,
+    rates: ratesForNewProduct({
+      failureRate: rateText(data?.failure_rate),
+      profitRate: rateText(data?.profit_rate),
+      taxRate: rateText(data?.tax_rate),
+    }),
+  }
+}
+
+async function ratesForExistingProduct(
+  supabase: SupabaseClient,
+  productId: number | null,
+  shopRates: ShopRates,
+): Promise<ShopRates> {
+  if (productId == null) return shopRates
+  const { data, error } = await supabase
+    .from("products")
+    .select("failure_rate, profit_rate, tax_rate")
+    .eq("id", productId)
+    .maybeSingle()
+
+  if (error || !data) throw new Error("Não foi possível salvar o produto.")
+  return {
+    failureRate: rateText(data.failure_rate),
+    profitRate: rateText(data.profit_rate),
+    taxRate: rateText(data.tax_rate),
+  }
+}
+
+async function packagingCosts(
+  supabase: SupabaseClient,
+  lines: readonly { skuId: number; quantity: number }[],
+) {
+  if (lines.length === 0) return []
+  const { data, error } = await supabase
+    .from("skus")
+    .select("id, unit_cost_cents")
+    .in("id", lines.map((line) => line.skuId))
+
+  if (error) throw new Error("Escolha uma embalagem da loja.")
+  const costs = new Map<number, number>()
+  for (const row of data ?? []) {
+    costs.set(Number(row.id), asInt(row.unit_cost_cents, "Escolha uma embalagem da loja."))
+  }
+  return lines.map((line) => {
+    const unitCostCents = costs.get(line.skuId)
+    if (unitCostCents == null) throw new Error("Escolha uma embalagem da loja.")
+    return { quantity: line.quantity, unitCostCents }
+  })
+}
+
+async function persist(
+  supabase: SupabaseClient,
+  command: Command,
+  quote: { suggestedCents: number; memory: PriceMemory } | null,
+  baseCents: number | null,
+  rates: ShopRates,
+): Promise<number> {
+  const { data, error } = await supabase.rpc("save_priced_product", {
+    p_id: command.productId,
+    p_name: command.name,
+    p_availability: command.availability,
+    p_print_minutes: command.minutes,
+    p_printer_id: command.printerId,
+    p_handling_minutes: command.handlingMinutes,
+    p_failure_rate: rates.failureRate,
+    p_profit_rate: rates.profitRate,
+    p_tax_rate: rates.taxRate,
+    p_suggested_cents: quote?.suggestedCents ?? null,
+    p_base_cents: quote ? quote.suggestedCents : baseCents,
+    p_memory: quote?.memory ?? null,
+    p_filaments: command.filaments,
+    p_packaging: command.packaging,
+    p_keep_quote: quote == null,
+  })
+
+  if (error) throw new Error((error as DbError).message)
+  const saved = data as { productId?: number | string } | null
+  const productId = typeof saved?.productId === "number" ? saved.productId : Number(saved?.productId)
+  if (!Number.isSafeInteger(productId) || productId <= 0) {
+    throw new Error("Não foi possível salvar o produto.")
+  }
+  return productId
+}
+
+async function calculate(supabase: SupabaseClient, command: Extract<Command, { action: "calculate" }>): Promise<Response> {
+  const shop = await loadShop(supabase)
+  const [printer, rates, packaging, filamentCosts] = await Promise.all([
+    loadPrinter(supabase, command.printerId),
+    ratesForExistingProduct(supabase, command.productId, shop.rates),
+    packagingCosts(supabase, command.packaging),
+    Promise.all(
+      command.filaments.map(async (line) => ({
+        line,
+        centsPerKg: await storedCentsPerKg(supabase, line.type, line.color),
+      })),
+    ),
+  ])
+
+  const missing = filamentCosts.find((item) => item.centsPerKg == null)?.line
+  const quote = quoteUnit({
+    filaments: filamentCosts.map((item) => ({ grams: item.line.grams, centsPerKg: item.centsPerKg })),
+    minutes: command.minutes,
+    watts: printer.watts,
+    machineCents: printer.machineCents,
+    usefulLifeHours: printer.usefulLifeHours,
+    kwhCents: shop.kwhCents,
+    handlingMinutes: command.handlingMinutes,
+    laborCentsPerHour: shop.laborCentsPerHour,
+    packaging,
+    failureRate: rates.failureRate,
+    profitRate: rates.profitRate,
+    taxRate: rates.taxRate,
+  })
+
+  if (!quote.ok) return json({ error: refusalMessage(quote.reason, missing) }, 400)
+
+  const productId = await persist(supabase, command, quote, quote.suggestedCents, rates)
+  return json({ productId, suggestedCents: quote.suggestedCents, baseCents: quote.suggestedCents })
+}
+
+async function save(supabase: SupabaseClient, command: Extract<Command, { action: "save" }>): Promise<Response> {
+  const shop = await loadShop(supabase)
+  const rates = await ratesForExistingProduct(supabase, command.productId, shop.rates)
+  const productId = await persist(supabase, command, null, command.baseCents, rates)
+  return json({ productId })
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return json({ error: "Confira nome, composição e impressora." }, 405)
+
+  const authorization = req.headers.get("Authorization") ?? ""
+  const token = authorization.replace(/^Bearer\s+/i, "")
+  const url = Deno.env.get("SUPABASE_URL")
+  const key = publishableKey()
+  if (!authorization.toLowerCase().startsWith("bearer ") || !token || !url || !key) {
+    return json({ error: "Entre de novo para salvar o produto." }, 401)
+  }
+
+  const supabase = createClient(url, key, {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
+  const { data: userData, error: userError } = await supabase.auth.getUser(token)
+  if (userError || !userData.user) return json({ error: "Entre de novo para salvar o produto." }, 401)
+
+  let payload: unknown
+  try {
+    payload = await req.json()
+  } catch {
+    return json({ error: "Confira nome, composição e impressora." }, 400)
+  }
+
+  const parsed = requestBody.safeParse(payload)
+  if (!parsed.success) return json({ error: "Confira nome, composição e impressora." }, 400)
+
+  try {
+    if (parsed.data.action === "calculate") return await calculate(supabase, parsed.data)
+    return await save(supabase, parsed.data)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ""
+    const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500
+    return json({ error: publicMessage(message, "Não foi possível salvar o produto.") }, status)
+  }
+})

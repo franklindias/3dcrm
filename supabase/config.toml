@@ -386,6 +386,9 @@ allow_dynamic_registration = false
 [functions.inventory]
 verify_jwt = true
 
+[functions.pricing]
+verify_jwt = true
+
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

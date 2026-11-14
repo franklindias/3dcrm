@@ -1,0 +1,249 @@
+import { cache } from "react"
+import { formatCentavos, formatRate } from "@/app/(loja)/ajustes/money"
+import { formatCents } from "@/lib/money"
+import { createClient } from "@/lib/supabase/server"
+
+export type Availability = "for_sale" | "made_to_order"
+
+export type CatalogItem = {
+  id: number
+  name: string
+  suggested: string | null
+  base: string | null
+}
+
+export type Choice = {
+  id: string
+  label: string
+}
+
+export type FilamentDraft = {
+  type: string
+  color: string
+  grams: string
+}
+
+export type PackagingDraft = {
+  skuId: string
+  quantity: string
+}
+
+export type MemoryLine = {
+  label: string
+  amount: string
+}
+
+export type ProductDraft = {
+  productId: number | null
+  title: string
+  backHref: string
+  name: string
+  availability: Availability
+  filaments: FilamentDraft[]
+  minutes: string
+  printerId: string
+  packaging: PackagingDraft[]
+  handlingMinutes: string
+  base: string
+  ratesLabel: string
+  suggested: string | null
+  memory: MemoryLine[] | null
+  printers: Choice[]
+  skus: Choice[]
+}
+
+const memoryFields = [
+  ["materialCents", "Material"],
+  ["energyCents", "Energia"],
+  ["depreciationCents", "Depreciação"],
+  ["packagingCents", "Embalagem"],
+  ["handlingCents", "Manipulação"],
+  ["failureCents", "Falha"],
+  ["profitCents", "Lucro"],
+  ["taxCents", "Tributo"],
+] as const
+
+const emptyFilament: FilamentDraft = { type: "", color: "", grams: "" }
+const emptyPackaging: PackagingDraft = { skuId: "", quantity: "" }
+
+function asInt(value: number | string | null | undefined): number | null {
+  if (value == null || value === "") return null
+  const parsed = typeof value === "number" ? value : Number(value)
+  if (!Number.isSafeInteger(parsed)) return null
+  return parsed
+}
+
+function money(cents: number | null): string | null {
+  if (cents == null) return null
+  return formatCents(cents)
+}
+
+function readMemory(value: unknown): MemoryLine[] | null {
+  if (!value || typeof value !== "object") return null
+  const record = value as Record<string, unknown>
+  const lines: MemoryLine[] = []
+  for (const [key, label] of memoryFields) {
+    const cents = asInt(record[key] as number | string | null | undefined)
+    if (cents == null) return null
+    lines.push({ label, amount: formatCents(cents) })
+  }
+  return lines
+}
+
+function ratesLabel(
+  failure: unknown,
+  profit: unknown,
+  tax: unknown,
+  stored: boolean,
+): string {
+  const origin = stored ? "Gravadas neste produto." : "Copiadas dos parâmetros da loja."
+  return `Taxa de falha ${formatRate(failure as number | string)}. Taxa de lucro ${formatRate(profit as number | string)}. Carga tributária ${formatRate(tax as number | string)}. ${origin}`
+}
+
+export async function readCatalog(availability: Availability): Promise<{ items: CatalogItem[]; error: string | null }> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name, suggested_cents, base_cents")
+    .eq("availability", availability)
+    .order("name", { ascending: true })
+    .order("id", { ascending: true })
+
+  if (error) return { items: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
+
+  const items = (data ?? []).map((row) => ({
+    id: Number(row.id),
+    name: String(row.name),
+    suggested: money(asInt(row.suggested_cents)),
+    base: money(asInt(row.base_cents)),
+  }))
+  return { items, error: null }
+}
+
+type ProductRow = {
+  id: number
+  name: string
+  availability: string
+  print_minutes: number | string
+  printer_id: number | string
+  handling_minutes: number | string
+  failure_rate: number | string
+  profit_rate: number | string
+  tax_rate: number | string
+  suggested_cents: number | string | null
+  base_cents: number | string | null
+  quote_memory: unknown
+}
+
+export const readProductDraft = cache(async function readProductDraft(productId: number | null): Promise<
+  { draft: ProductDraft; error: null } | { draft: null; error: string } | { draft: null; error: null }
+> {
+  const supabase = await createClient()
+  const productQuery = productId == null
+    ? Promise.resolve({ data: null, error: null })
+    : supabase
+        .from("products")
+        .select(
+          "id, name, availability, print_minutes, printer_id, handling_minutes, failure_rate, profit_rate, tax_rate, suggested_cents, base_cents, quote_memory",
+        )
+        .eq("id", productId)
+        .maybeSingle()
+
+  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult] =
+    await Promise.all([
+      supabase.from("shop_settings").select("failure_rate, profit_rate, tax_rate").maybeSingle(),
+      supabase
+        .from("printers")
+        .select("id, purchase_price_centavos, useful_life_hours, watts")
+        .order("id", { ascending: true }),
+      supabase.from("skus").select("id, name, unit_cost_cents").order("name", { ascending: true }),
+      productQuery,
+      productId == null
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from("product_filaments")
+            .select("position, type, color, grams")
+            .eq("product_id", productId)
+            .order("position", { ascending: true }),
+      productId == null
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from("product_packaging")
+            .select("position, sku_id, quantity")
+            .eq("product_id", productId)
+            .order("position", { ascending: true }),
+    ])
+
+  if (
+    settingsResult.error ||
+    printersResult.error ||
+    skusResult.error ||
+    productResult.error ||
+    filamentsResult.error ||
+    packagingResult.error
+  ) {
+    return { draft: null, error: "Não foi possível abrir o produto. Recarregue a página." }
+  }
+
+  if (productId != null && !productResult.data) return { draft: null, error: null }
+
+  const product = productResult.data as ProductRow | null
+  const settings = settingsResult.data
+  const stored = product != null
+  const failure = stored ? product.failure_rate : (settings?.failure_rate ?? 0)
+  const profit = stored ? product.profit_rate : (settings?.profit_rate ?? 0)
+  const tax = stored ? product.tax_rate : (settings?.tax_rate ?? 0)
+  const availability: Availability = product?.availability === "made_to_order" ? "made_to_order" : "for_sale"
+  const suggestedCents = asInt(product?.suggested_cents)
+  const baseCents = asInt(product?.base_cents)
+
+  const filaments = (filamentsResult.data ?? []).map((row) => ({
+    type: String(row.type),
+    color: String(row.color),
+    grams: String(asInt(row.grams) ?? ""),
+  }))
+  const packaging = (packagingResult.data ?? []).map((row) => ({
+    skuId: String(row.sku_id),
+    quantity: String(asInt(row.quantity) ?? ""),
+  }))
+
+  const printers = (printersResult.data ?? []).map((row) => {
+    const price = asInt(row.purchase_price_centavos)
+    const hours = asInt(row.useful_life_hours)
+    const watts = asInt(row.watts)
+    const integer = new Intl.NumberFormat("pt-BR")
+    return {
+      id: String(row.id),
+      label: `${price == null ? "—" : formatCents(price)} · ${hours == null ? "—" : integer.format(hours)} h · ${watts == null ? "—" : integer.format(watts)} W`,
+    }
+  })
+  const skus = (skusResult.data ?? []).map((row) => {
+    const cost = asInt(row.unit_cost_cents)
+    return {
+      id: String(row.id),
+      label: `${row.name} · ${cost == null ? "—" : formatCents(cost)}`,
+    }
+  })
+
+  return {
+    error: null,
+    draft: {
+      productId,
+      title: product?.name ?? "Novo produto",
+      backHref: availability === "made_to_order" ? "/produtos?filtro=encomenda" : "/produtos",
+      name: product?.name ?? "",
+      availability,
+      filaments: filaments.length > 0 ? filaments : [emptyFilament],
+      minutes: product ? String(asInt(product.print_minutes) ?? "") : "",
+      printerId: product ? String(product.printer_id) : "",
+      packaging: packaging.length > 0 ? packaging : [emptyPackaging],
+      handlingMinutes: product ? String(asInt(product.handling_minutes) ?? "") : "",
+      base: baseCents == null ? "" : formatCentavos(baseCents),
+      ratesLabel: ratesLabel(failure, profit, tax, stored),
+      suggested: money(suggestedCents),
+      memory: readMemory(product?.quote_memory),
+      printers,
+      skus,
+    },
+  }
+})
