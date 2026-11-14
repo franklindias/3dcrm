@@ -1,10 +1,14 @@
-import { createClient } from "npm:@supabase/supabase-js@2.119.0"
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0"
 import { z } from "npm:zod@3.25.76"
 import {
   adjustFilament,
+  adjustSku,
+  purchaseSku,
   recordFilamentPurchase,
+  setSkuMinimum,
   type FilamentLot,
   type FilamentStock,
+  type Sku,
 } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -21,16 +25,18 @@ const knownErrors = [
   "Não foi possível ler os parâmetros da loja.",
 ]
 
-const purchaseBody = z.object({
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate)
+
+const filamentPurchase = z.object({
   action: z.literal("purchase"),
   type: z.string().trim().min(1),
   color: z.string().trim().min(1),
-  purchasedOn: z.string().refine(isRealDate),
+  purchasedOn: isoDate,
   grams: z.number().int().positive(),
   amountCents: z.number().int().positive(),
 })
 
-const adjustmentBody = z.object({
+const filamentAdjustment = z.object({
   action: z.literal("adjust"),
   type: z.string().trim().min(1),
   color: z.string().trim().min(1),
@@ -38,30 +44,28 @@ const adjustmentBody = z.object({
   reason: z.string().trim().min(1),
 })
 
-const requestBody = z.discriminatedUnion("action", [purchaseBody, adjustmentBody])
+const skuPurchase = z.object({
+  action: z.literal("purchase"),
+  name: z.string().trim().min(1).max(120),
+  quantity: z.number().int().positive(),
+  unitCostCents: z.number().int().positive(),
+  occurredOn: isoDate,
+})
 
-type ShopDb = {
-  from: (table: string) => {
-    select: (columns: string) => {
-      limit: (count: number) => {
-        maybeSingle: () => Promise<{ data: Record<string, unknown> | null; error: DbError | null }>
-      }
-      eq: (column: string, value: string | number) => ShopQuery
-      order: (column: string, options: { ascending: boolean }) => ShopQuery
-    }
-  }
-  rpc: (
-    fn: string,
-    args: Record<string, unknown>,
-  ) => Promise<{ data: { grams?: number; averageCentsPerKg?: number | null } | null; error: DbError | null }>
-}
+const skuAdjustment = z.object({
+  action: z.literal("adjust"),
+  skuId: z.number().int().positive(),
+  quantity: z.number().int().nonnegative(),
+  reason: z.string().trim().min(1).max(280),
+})
 
-type ShopQuery = {
-  eq: (column: string, value: string | number) => ShopQuery
-  order: (column: string, options: { ascending: boolean }) => ShopQuery
-  limit: (count: number) => Promise<{ data: PurchaseRow[] | null; error: DbError | null }>
-  maybeSingle: () => Promise<{ data: FilamentRow | null; error: DbError | null }>
-}
+const skuMinimum = z.object({
+  action: z.literal("set_minimum"),
+  skuId: z.number().int().positive(),
+  minimum: z.number().int().nonnegative(),
+})
+
+const requestBody = z.union([filamentPurchase, filamentAdjustment, skuPurchase, skuAdjustment, skuMinimum])
 
 type DbError = { code?: string; message: string }
 
@@ -79,6 +83,14 @@ type PurchaseRow = {
   amount_cents: number | string
 }
 
+type SkuRow = {
+  id: number
+  name: string
+  quantity: number
+  unit_cost_cents: number | string
+  minimum: number | null
+}
+
 function isRealDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const [year, month, day] = value.split("-").map(Number)
@@ -86,7 +98,7 @@ function isRealDate(value: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
-function json(body: { error: string } | { grams: number; averageCentsPerKg: number | null }, status = 200) {
+function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
 }
 
@@ -102,11 +114,36 @@ function asInt(value: number | string): number {
   return parsed
 }
 
-async function filamentPurchaseWindow(supabase: ShopDb): Promise<number> {
+function publishableKey(): string | null {
+  const direct = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")
+  if (direct) return direct
+  const raw = Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Record<string, string>
+    return parsed.default ?? Object.values(parsed)[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+function toSku(row: SkuRow): Sku {
+  return {
+    name: row.name,
+    quantity: Number(row.quantity),
+    unitCostCents: Number(row.unit_cost_cents),
+    minimum: row.minimum === null ? null : Number(row.minimum),
+  }
+}
+
+async function filamentPurchaseWindow(supabase: SupabaseClient): Promise<number> {
   const { data, error } = await supabase.from("shop_settings").select("filament_purchase_count").limit(1).maybeSingle()
   if (error) {
-    const missing = error.code === "PGRST205" || error.code === "42P01" || error.code === "PGRST204" || error.code === "42703"
-    if (missing || /shop_settings|filament_purchase_count|schema cache|does not exist|Could not find/i.test(error.message)) return 3
+    const dbError = error as DbError
+    const missing = dbError.code === "PGRST205" || dbError.code === "42P01" || dbError.code === "PGRST204" || dbError.code === "42703"
+    if (missing || /shop_settings|filament_purchase_count|schema cache|does not exist|Could not find/i.test(dbError.message)) {
+      return 3
+    }
     throw new Error("Não foi possível ler os parâmetros da loja.")
   }
   if (!data) return 3
@@ -118,7 +155,7 @@ async function filamentPurchaseWindow(supabase: ShopDb): Promise<number> {
 }
 
 async function loadStock(
-  supabase: ShopDb,
+  supabase: SupabaseClient,
   type: string,
   color: string,
   purchaseWindow: number,
@@ -133,17 +170,18 @@ async function loadStock(
   if (error) throw new Error("Não foi possível ler o saldo do filamento.")
   if (!filament) return []
 
+  const row = filament as FilamentRow
   const { data: purchases, error: purchaseError } = await supabase
     .from("filament_purchases")
     .select("purchased_on, grams, amount_cents")
-    .eq("filament_id", filament.id)
+    .eq("filament_id", row.id)
     .order("purchased_on", { ascending: false })
     .order("id", { ascending: false })
     .limit(purchaseWindow)
 
   if (purchaseError) throw new Error("Não foi possível ler o saldo do filamento.")
 
-  const lots: FilamentLot[] = (purchases ?? []).reverse().map((purchase) => ({
+  const lots: FilamentLot[] = ((purchases ?? []) as PurchaseRow[]).reverse().map((purchase) => ({
     purchasedOn: purchase.purchased_on,
     grams: asInt(purchase.grams),
     amountCents: asInt(purchase.amount_cents),
@@ -151,131 +189,194 @@ async function loadStock(
 
   return [
     {
-      type: filament.type,
-      color: filament.color,
-      grams: asInt(filament.grams),
-      averageCentsPerKg:
-        filament.average_cents_per_kg == null ? null : asInt(filament.average_cents_per_kg),
+      type: row.type,
+      color: row.color,
+      grams: asInt(row.grams),
+      averageCentsPerKg: row.average_cents_per_kg == null ? null : asInt(row.average_cents_per_kg),
       purchases: lots,
     },
   ]
 }
 
-function publishableKey(): string | null {
-  const direct = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")
-  if (direct) return direct
-  const raw = Deno.env.get("SUPABASE_PUBLISHABLE_KEYS")
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Record<string, string>
-    return parsed.default ?? Object.values(parsed)[0] ?? null
-  } catch {
-    return null
+async function buyFilament(
+  supabase: SupabaseClient,
+  command: { type: string; color: string; purchasedOn: string; grams: number; amountCents: number },
+): Promise<Response> {
+  const purchaseWindow = await filamentPurchaseWindow(supabase)
+  const stock = await loadStock(supabase, command.type, command.color, purchaseWindow)
+  const result = recordFilamentPurchase(stock, command, purchaseWindow)
+  const filament = result.stock.find(
+    (item) =>
+      item.type.toLocaleLowerCase("pt-BR") === command.type.toLocaleLowerCase("pt-BR") &&
+      item.color.toLocaleLowerCase("pt-BR") === command.color.toLocaleLowerCase("pt-BR"),
+  )
+  if (!filament || filament.averageCentsPerKg == null) {
+    return json({ error: "Não foi possível lançar a compra." }, 500)
   }
+
+  const { data, error } = await supabase.rpc("record_filament_purchase", {
+    p_type: command.type,
+    p_color: command.color,
+    p_purchased_on: command.purchasedOn,
+    p_grams: command.grams,
+    p_amount_cents: command.amountCents,
+    p_average_cents_per_kg: filament.averageCentsPerKg,
+  })
+  if (error) return json({ error: publicMessage(error.message, "Não foi possível lançar a compra.") }, 400)
+  const saved = data as { grams?: number; averageCentsPerKg?: number | null } | null
+  return json({
+    grams: saved?.grams ?? filament.grams,
+    averageCentsPerKg: saved?.averageCentsPerKg ?? filament.averageCentsPerKg,
+  })
+}
+
+async function changeFilament(
+  supabase: SupabaseClient,
+  command: { type: string; color: string; gramsDelta: number; reason: string },
+): Promise<Response> {
+  const stock = await loadStock(supabase, command.type, command.color, 1)
+  adjustFilament(stock, command)
+  const { data, error } = await supabase.rpc("adjust_filament", {
+    p_type: command.type,
+    p_color: command.color,
+    p_grams_delta: command.gramsDelta,
+    p_reason: command.reason,
+  })
+  if (error) return json({ error: publicMessage(error.message, "Não foi possível ajustar o saldo.") }, 400)
+  const saved = data as { grams?: number; averageCentsPerKg?: number | null } | null
+  return json({
+    grams: saved?.grams ?? stock[0].grams + command.gramsDelta,
+    averageCentsPerKg: saved?.averageCentsPerKg ?? stock[0].averageCentsPerKg,
+  })
+}
+
+async function purchaseSupply(
+  supabase: SupabaseClient,
+  command: { name: string; quantity: number; unitCostCents: number; occurredOn: string },
+): Promise<Response> {
+  const pattern = command.name.replace(/[\\%_]/g, (char) => `\\${char}`)
+  const { data, error } = await supabase
+    .from("skus")
+    .select("id, name, quantity, unit_cost_cents, minimum")
+    .ilike("name", pattern)
+    .limit(1)
+    .maybeSingle()
+
+  if (error) return json({ ok: false, error: "failed" })
+
+  const decision = purchaseSku(data ? toSku(data as SkuRow) : null, command)
+  if (!decision.ok) return json({ ok: false, error: decision.error })
+
+  const { error: writeError } = await supabase.rpc("record_sku_purchase", {
+    p_name: decision.sku.name,
+    p_quantity: decision.sku.quantity,
+    p_unit_cost_cents: decision.sku.unitCostCents,
+    p_expense_cents: decision.expense.amountCents,
+    p_occurred_on: decision.expense.occurredOn,
+  })
+  if (writeError) return json({ ok: false, error: "failed" })
+  return json({ ok: true })
+}
+
+async function adjustSupply(
+  supabase: SupabaseClient,
+  command: { skuId: number; quantity: number; reason: string },
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("skus")
+    .select("id, name, quantity, unit_cost_cents, minimum")
+    .eq("id", command.skuId)
+    .maybeSingle()
+
+  if (error) return json({ ok: false, error: "failed" })
+  if (!data) return json({ ok: false, error: "not_found" })
+
+  const decision = adjustSku(toSku(data as SkuRow), {
+    quantity: command.quantity,
+    reason: command.reason,
+  })
+  if (!decision.ok) return json({ ok: false, error: decision.error })
+
+  const { error: writeError } = await supabase.rpc("record_sku_adjustment", {
+    p_sku_id: command.skuId,
+    p_quantity: decision.sku.quantity,
+    p_reason: decision.reason,
+  })
+  if (writeError) {
+    return json({ ok: false, error: writeError.message.includes("not_found") ? "not_found" : "failed" })
+  }
+  return json({ ok: true })
+}
+
+async function saveMinimum(
+  supabase: SupabaseClient,
+  command: { skuId: number; minimum: number },
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("skus")
+    .select("id, name, quantity, unit_cost_cents, minimum")
+    .eq("id", command.skuId)
+    .maybeSingle()
+
+  if (error) return json({ ok: false, error: "failed" })
+  if (!data) return json({ ok: false, error: "not_found" })
+
+  const sku = setSkuMinimum(toSku(data as SkuRow), command.minimum)
+  const { error: writeError } = await supabase.from("skus").update({ minimum: sku.minimum }).eq("id", command.skuId)
+  if (writeError) return json({ ok: false, error: "failed" })
+  return json({ ok: true })
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== "POST") {
-    return json({ error: "Confira tipo, cor, data, gramas e valor." }, 405)
-  }
+  if (req.method !== "POST") return json({ error: "Confira tipo, cor, data, gramas e valor." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""
+  const token = authorization.replace(/^Bearer\s+/i, "")
   const url = Deno.env.get("SUPABASE_URL")
   const key = publishableKey()
-  const token = authorization.replace(/^Bearer\s+/i, "")
   if (!authorization.toLowerCase().startsWith("bearer ") || !token || !url || !key) {
     return json({ error: "Entre de novo para lançar." }, 401)
   }
 
-  const userClient = createClient(url, key, {
+  const supabase = createClient(url, key, {
     global: { headers: { Authorization: authorization } },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   })
-  const { data: userData, error: userError } = await userClient.auth.getUser(token)
-  if (userError || !userData.user) {
-    return json({ error: "Entre de novo para lançar." }, 401)
-  }
-
-  const supabase = userClient as unknown as ShopDb
+  const { data: userData, error: userError } = await supabase.auth.getUser(token)
+  if (userError || !userData.user) return json({ error: "Entre de novo para lançar." }, 401)
 
   let payload: unknown
-    try {
-      payload = await req.json()
-    } catch {
-      return json({ error: "Confira tipo, cor, data, gramas e valor." }, 400)
+  try {
+    payload = await req.json()
+  } catch {
+    return json({ error: "Confira tipo, cor, data, gramas e valor." }, 400)
+  }
+
+  const parsed = requestBody.safeParse(payload)
+  if (!parsed.success) {
+    const action = payload && typeof payload === "object" && "action" in payload ? payload.action : ""
+    if (action === "purchase" && payload && typeof payload === "object" && "name" in payload) {
+      return json({ ok: false, error: "invalid_body" })
     }
-
-    const parsed = requestBody.safeParse(payload)
-    if (!parsed.success) {
-      const fallback = payload && typeof payload === "object" && "action" in payload && payload.action === "adjust"
-        ? "Confira tipo, cor, gramas e motivo."
-        : "Confira tipo, cor, data, gramas e valor."
-      return json({ error: fallback }, 400)
+    if (action === "adjust" && payload && typeof payload === "object" && "skuId" in payload) {
+      return json({ ok: false, error: "invalid_body" })
     }
+    if (action === "set_minimum") return json({ ok: false, error: "invalid_body" })
+    const fallback = action === "adjust"
+      ? "Confira tipo, cor, gramas e motivo."
+      : "Confira tipo, cor, data, gramas e valor."
+    return json({ error: fallback }, 400)
+  }
 
-    try {
-      if (parsed.data.action === "purchase") {
-        const purchaseWindow = await filamentPurchaseWindow(supabase)
-        const stock = await loadStock(supabase, parsed.data.type, parsed.data.color, purchaseWindow)
-        const result = recordFilamentPurchase(
-          stock,
-          {
-            type: parsed.data.type,
-            color: parsed.data.color,
-            purchasedOn: parsed.data.purchasedOn,
-            grams: parsed.data.grams,
-            amountCents: parsed.data.amountCents,
-          },
-          purchaseWindow,
-        )
-        const filament = result.stock.find(
-          (item) =>
-            item.type.toLocaleLowerCase("pt-BR") === parsed.data.type.toLocaleLowerCase("pt-BR") &&
-            item.color.toLocaleLowerCase("pt-BR") === parsed.data.color.toLocaleLowerCase("pt-BR"),
-        )
-        if (!filament || filament.averageCentsPerKg == null) {
-          return json({ error: "Não foi possível lançar a compra." }, 500)
-        }
-
-        const { data, error } = await supabase.rpc("record_filament_purchase", {
-          p_type: parsed.data.type,
-          p_color: parsed.data.color,
-          p_purchased_on: parsed.data.purchasedOn,
-          p_grams: parsed.data.grams,
-          p_amount_cents: parsed.data.amountCents,
-          p_average_cents_per_kg: filament.averageCentsPerKg,
-        })
-        if (error) return json({ error: publicMessage(error.message, "Não foi possível lançar a compra.") }, 400)
-        return json({
-          grams: data?.grams ?? filament.grams,
-          averageCentsPerKg: data?.averageCentsPerKg ?? filament.averageCentsPerKg,
-        })
-      }
-
-      const stock = await loadStock(supabase, parsed.data.type, parsed.data.color, 1)
-      adjustFilament(stock, {
-        type: parsed.data.type,
-        color: parsed.data.color,
-        gramsDelta: parsed.data.gramsDelta,
-        reason: parsed.data.reason,
-      })
-      const { data, error } = await supabase.rpc("adjust_filament", {
-        p_type: parsed.data.type,
-        p_color: parsed.data.color,
-        p_grams_delta: parsed.data.gramsDelta,
-        p_reason: parsed.data.reason,
-      })
-      if (error) return json({ error: publicMessage(error.message, "Não foi possível ajustar o saldo.") }, 400)
-      return json({
-        grams: data?.grams ?? stock[0].grams + parsed.data.gramsDelta,
-        averageCentsPerKg: data?.averageCentsPerKg ?? stock[0].averageCentsPerKg,
-      })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ""
-      const fallback = parsed.data.action === "adjust"
-        ? "Não foi possível ajustar o saldo."
-        : "Não foi possível lançar a compra."
-      const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500
-      return json({ error: publicMessage(message, fallback) }, status)
-    }
+  try {
+    if ("grams" in parsed.data) return await buyFilament(supabase, parsed.data)
+    if ("gramsDelta" in parsed.data) return await changeFilament(supabase, parsed.data)
+    if ("name" in parsed.data) return await purchaseSupply(supabase, parsed.data)
+    if ("reason" in parsed.data) return await adjustSupply(supabase, parsed.data)
+    return await saveMinimum(supabase, parsed.data)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ""
+    const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500
+    return json({ error: publicMessage(message, "Não foi possível lançar a compra.") }, status)
+  }
 })

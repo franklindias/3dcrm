@@ -1,20 +1,17 @@
 import type { Metadata } from "next"
-import { formatCents, formatDate } from "@/lib/money"
-import { sections } from "@/lib/sections"
+import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 
-const section = sections[7]
-
 export const metadata: Metadata = {
-  title: section.label,
+  title: "Gastos",
 }
 
 type ExpenseRow = {
   id: number
-  occurred_on: string
   amount_cents: number | string
   category: string
-  note: string | null
+  occurred_on: string
+  note: string
 }
 
 function categoryLabel(category: string): string {
@@ -23,11 +20,17 @@ function categoryLabel(category: string): string {
   return category
 }
 
+function formatDate(iso: string): string {
+  const [year, month, day] = iso.split("-")
+  if (!year || !month || !day) return iso
+  return `${day}/${month}/${year}`
+}
+
 export default async function Page() {
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("expenses")
-    .select("id, occurred_on, amount_cents, category, note")
+    .select("id, amount_cents, category, occurred_on, note")
     .order("occurred_on", { ascending: false })
     .order("id", { ascending: false })
 
@@ -35,40 +38,45 @@ export default async function Page() {
 
   return (
     <article className="enter">
-      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-balance text-ink">
-        {section.label}
-      </h1>
+      <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Gastos</h1>
       {error ? (
-        <p role="alert" className="mt-4 max-w-xl rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          Não foi possível carregar os gastos. Recarregue a página.
+        <p className="mt-4 text-sm text-muted" role="alert">
+          Não foi possível ler os gastos. Atualize a página.
         </p>
       ) : rows.length === 0 ? (
-        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">{section.empty}</p>
+        <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">
+          Nenhum gasto ainda. A compra de material entra aqui.
+        </p>
       ) : (
-        <div className="mt-8 overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="text-muted">
-                <th scope="col" className="border-b border-line py-2 text-left font-normal">Data</th>
-                <th scope="col" className="border-b border-line py-2 text-left font-normal">Categoria</th>
-                <th scope="col" className="border-b border-line py-2 text-left font-normal">Descrição</th>
-                <th scope="col" className="border-b border-line py-2 text-right font-normal">Valor</th>
+        <table className="mt-8 w-full border-collapse text-sm">
+          <caption className="sr-only">Gastos</caption>
+          <thead>
+            <tr className="text-left text-muted">
+              <th scope="col" className="pb-2 font-normal">
+                Data
+              </th>
+              <th scope="col" className="pb-2 font-normal">
+                Categoria
+              </th>
+              <th scope="col" className="pb-2 font-normal">
+                Descrição
+              </th>
+              <th scope="col" className="pb-2 text-right font-normal">
+                Valor
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id} className="border-t border-line">
+                <td className="py-3 font-mono text-ink">{formatDate(row.occurred_on)}</td>
+                <td className="py-3 text-ink">{categoryLabel(row.category)}</td>
+                <td className="py-3 text-ink">{row.note}</td>
+                <td className="py-3 text-right font-mono text-ink">{formatCents(Number(row.amount_cents))}</td>
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id}>
-                  <td className="border-b border-line py-2 text-ink">{formatDate(row.occurred_on)}</td>
-                  <td className="border-b border-line py-2 text-ink">{categoryLabel(row.category)}</td>
-                  <td className="border-b border-line py-2 text-ink">{row.note?.trim() || categoryLabel(row.category)}</td>
-                  <td className="border-b border-line py-2 text-right font-mono text-ink">
-                    {formatCents(typeof row.amount_cents === "number" ? row.amount_cents : Number(row.amount_cents))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+            ))}
+          </tbody>
+        </table>
       )}
     </article>
   )

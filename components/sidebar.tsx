@@ -57,7 +57,7 @@ export function Sidebar({
         <ul>
           {sections.map((section) => {
             const Icon = icons[section.href]
-            const active = pathname === section.href
+            const active = pathname === section.href || pathname.startsWith(`${section.href}/`)
             return (
               <li key={section.href}>
                 <Link
