@@ -4,7 +4,9 @@ import { notFound } from "next/navigation"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
 import { ShelfFulfillment } from "@/app/(loja)/pedidos/shelf-fulfillment"
 import { readOrder, readOrderProducts } from "@/app/(loja)/pedidos/read"
+import { SendOrderLines } from "@/app/(loja)/producao/queue"
 import { centsToReaisInput, discountToInput } from "@/lib/money"
+import { orderReady } from "@/supabase/functions/_shared/domain"
 
 type PageProps = {
   params: Promise<{ id: string }>
@@ -16,7 +18,14 @@ const notices: Record<string, string> = {
   confirmado: "Pedido confirmado",
   atendida: "Linha atendida pelo estoque",
   pronto: "Pedido pronto",
+  enviada: "Linhas enviadas",
 }
+
+const productionLabel = {
+  waiting: "Aguardando",
+  printing: "Produzindo",
+  ready: "Pronto",
+} as const
 
 const statusLabel = {
   draft: "Rascunho",
@@ -61,6 +70,10 @@ export default async function Page({ params, searchParams }: PageProps) {
         Pedido de {order.customerName}
       </h1>
       <p className="mt-3 text-sm text-muted">{statusLabel[order.status]}</p>
+      {order.status !== "ready" && orderReady(order.lines.map((line) => ({
+        status: line.productionStatus,
+        takenFromShelf: line.takenFromShelf,
+      }))) ? <p className="mt-2 text-sm text-ink">Pronto</p> : null}
       {notice ? (
         <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
           {notice}
@@ -90,6 +103,7 @@ export default async function Page({ params, searchParams }: PageProps) {
           locked: line.sentToQueue || line.takenFromShelf,
           fromShelf: line.takenFromShelf,
           productName: line.productName,
+          statusLabel: line.productionStatus ? productionLabel[line.productionStatus] : undefined,
         }))}
         discountKind={order.discountKind}
         discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
@@ -105,8 +119,17 @@ export default async function Page({ params, searchParams }: PageProps) {
           availability: line.availability,
           shelfQuantity: line.shelfQuantity,
           takenFromShelf: line.takenFromShelf,
+          sentToQueue: line.sentToQueue,
         }))}
       />
+      {order.status === "confirmed" ? (
+        <SendOrderLines
+          lineIds={order.lines.flatMap((line) =>
+            line.sentToQueue || line.takenFromShelf ? [] : [line.id],
+          )}
+          returnTo={`/pedidos/${order.id}`}
+        />
+      ) : null}
     </article>
   )
 }

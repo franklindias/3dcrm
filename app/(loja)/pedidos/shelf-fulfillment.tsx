@@ -7,6 +7,7 @@ type ShelfLine = {
   availability: "for_sale" | "made_to_order"
   shelfQuantity: number
   takenFromShelf: boolean
+  sentToQueue: boolean
 }
 
 export function ShelfFulfillment({
@@ -40,7 +41,7 @@ export function ShelfFulfillment({
               Na prateleira <span className="font-mono tabular-nums text-ink">{pieces.format(line.shelfQuantity)}</span>
             </p>
             {line.takenFromShelf ? <p className="text-sm text-[#346538]">Atendida pelo estoque</p> : null}
-            {status === "confirmed" && !line.takenFromShelf ? (
+            {status === "confirmed" && !line.takenFromShelf && !line.sentToQueue ? (
               <form action={takeFromShelf}>
                 <input type="hidden" name="order_id" value={orderId} />
                 <input type="hidden" name="line_id" value={line.id} />

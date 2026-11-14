@@ -22,6 +22,7 @@ export type OrderFormLine = {
   locked: boolean
   fromShelf: boolean
   productName: string
+  statusLabel?: string
 }
 
 type OrderFormProps = {
@@ -270,6 +271,7 @@ export function OrderForm({
                   {line.fromShelf ? (
                     <p className="text-sm text-[#346538]">Atendida pelo estoque</p>
                   ) : null}
+                  {line.statusLabel ? <p className="text-sm text-ink">{line.statusLabel}</p> : null}
                 </>
               ) : (
                 <>
