@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Dá para entrar com a conta da loja
 - [x] Sessão expirada volta ao login
@@ -12,3 +12,7 @@
 - [x] Abaixo de 720 px a sidebar abre pelo header
 - [x] Não há cadastro público
 - [x] O header alterna tema claro e escuro, a escolha permanece neste navegador, e a primeira visita segue o sistema
+
+## Comments
+
+A casca entrou em `integration/operacao-da-loja` no commit `98568a9`. Cadastro público desligado no projeto hospedado. A conta do dono ficou só no `.env`.
