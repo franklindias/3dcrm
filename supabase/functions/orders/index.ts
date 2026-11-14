@@ -1,15 +1,21 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0"
 import { z } from "npm:zod@3.25.76"
 import {
+  acceptQuote,
   confirmOrder,
   customersForNewSale,
   draftOrder,
   prepareCustomer,
   recordPayment,
+  rejectQuote,
+  reviseQuote,
+  sendQuote,
   takeLineFromShelf,
   type ExistingOrderItem,
   type OrderItemInput,
   type Payment,
+  type Quote,
+  type QuoteLine,
   type ShelfAvailability,
   type ShelfLine,
 } from "../_shared/domain.ts"
@@ -38,6 +44,10 @@ const knownErrors = [
   "Informe o valor do pagamento.",
   "O total não pode ficar menor do que já foi pago.",
   "Não foi possível lançar o pagamento.",
+  "Esse orçamento já foi aceito ou recusado.",
+  "Não foi possível salvar o orçamento.",
+  "Não foi possível aceitar o orçamento.",
+  "Não foi possível recusar o orçamento.",
   "O rascunho não mexe na prateleira.",
   "A prateleira não cobre a quantidade da linha.",
   "Produto sob encomenda não tem prateleira.",
@@ -54,19 +64,36 @@ const lineSchema = z.object({
   staleCost: z.boolean(),
 })
 
+const customerSchema = z.object({
+  name: z.string(),
+  phone: z.string(),
+  birthday: z.object({
+    day: z.number().int().nullable(),
+    month: z.number().int().nullable(),
+  }).nullable(),
+}).nullable()
+
+const quoteLineSchema = z.object({
+  productId: z.number().int().positive(),
+  quantity: z.number().int().positive(),
+  unitPriceCents: z.number().int().nonnegative(),
+})
+
+const quoteFields = {
+  quoteId: z.number().int().positive().nullable(),
+  customerId: z.number().int().positive().nullable(),
+  customer: customerSchema,
+  lines: z.array(quoteLineSchema).min(1).max(40),
+  reaisCents: z.number().int().nonnegative().nullable(),
+  basisPoints: z.number().int().nonnegative().nullable(),
+}
+
 const requestBody = z.union([
   z.object({
     action: z.literal("save"),
     orderId: z.number().int().positive().nullable(),
     customerId: z.number().int().positive().nullable(),
-    customer: z.object({
-      name: z.string(),
-      phone: z.string(),
-      birthday: z.object({
-        day: z.number().int().nullable(),
-        month: z.number().int().nullable(),
-      }).nullable(),
-    }).nullable(),
+    customer: customerSchema,
     lines: z.array(lineSchema).min(1).max(40),
     reaisCents: z.number().int().nonnegative().nullable(),
     basisPoints: z.number().int().nonnegative().nullable(),
@@ -74,6 +101,12 @@ const requestBody = z.union([
   z.object({
     action: z.literal("confirm"),
     orderId: z.number().int().positive(),
+  }),
+  z.object({ action: z.literal("save-quote"), ...quoteFields }),
+  z.object({ action: z.literal("accept-quote"), ...quoteFields }),
+  z.object({
+    action: z.literal("reject-quote"),
+    quoteId: z.number().int().positive(),
   }),
   z.object({
     action: z.literal("pay"),
@@ -90,6 +123,7 @@ const requestBody = z.union([
 
 type SaveCommand = Extract<z.infer<typeof requestBody>, { action: "save" }>
 type PayCommand = Extract<z.infer<typeof requestBody>, { action: "pay" }>
+type QuoteCommand = Extract<z.infer<typeof requestBody>, { action: "save-quote" | "accept-quote" }>
 
 type OrderRow = {
   id: number | string
@@ -113,6 +147,22 @@ type LineRow = {
 type PaymentRow = {
   method: string
   amount_cents: number | string
+}
+
+type QuoteRow = {
+  id: number | string
+  customer_id: number | string
+  status: string
+  sent_at: string
+  discount_kind: string
+  discount_cents: number | string | null
+  discount_bps: number | string | null
+}
+
+type QuoteItemRow = {
+  product_id: number | string
+  quantity: number | string
+  unit_price_cents: number | string
 }
 
 function json(body: unknown, status = 200): Response {
@@ -454,6 +504,175 @@ async function confirm(supabase: SupabaseClient, orderId: number): Promise<Respo
   return json(data)
 }
 
+async function storedQuote(supabase: SupabaseClient, quoteId: number, missing: string): Promise<Quote> {
+  const { data, error } = await supabase
+    .from("quotes")
+    .select("id, customer_id, status, sent_at, discount_kind, discount_cents, discount_bps")
+    .eq("id", quoteId)
+    .maybeSingle()
+  if (error || !data) throw new Error(missing)
+
+  const { data: items, error: itemError } = await supabase
+    .from("quote_items")
+    .select("product_id, quantity, unit_price_cents")
+    .eq("quote_id", quoteId)
+    .order("position", { ascending: true })
+  if (itemError || !items) throw new Error(missing)
+
+  const row = data as QuoteRow
+  const reaisCents = row.discount_kind === "reais" ? asInt(row.discount_cents, missing) : null
+  const basisPoints = row.discount_kind === "percent" ? asInt(row.discount_bps, missing) : null
+  if (!row.sent_at) throw new Error(missing)
+  const sent = sendQuote({
+    customerId: String(row.customer_id),
+    lines: (items as QuoteItemRow[]).map((item) => ({
+      productId: String(item.product_id),
+      quantity: asInt(item.quantity, "Informe a quantidade da linha."),
+      unitPriceCents: asInt(item.unit_price_cents, "Informe o preço da linha."),
+    })),
+    reaisCents,
+    basisPoints,
+    sentOn: new Date(row.sent_at).toISOString(),
+  })
+  if (!sent.ok) throw new Error(sent.message)
+  if (row.status === "waiting") return sent.quote
+  if (row.status === "accepted" || row.status === "rejected") return { ...sent.quote, status: row.status }
+  throw new Error(missing)
+}
+
+async function customerForNewQuote(supabase: SupabaseClient, command: QuoteCommand): Promise<{
+  customerId: string
+  create: { name: string; phone: string; birthdayDay: number | null; birthdayMonth: number | null } | null
+  existingId: number | null
+}> {
+  if (command.customer) {
+    const prepared = prepareCustomer(command.customer)
+    if (!prepared.ok) throw new Error(prepared.message)
+    return {
+      customerId: "novo",
+      create: {
+        name: prepared.customer.name,
+        phone: prepared.customer.phone,
+        birthdayDay: prepared.customer.birthday?.day ?? null,
+        birthdayMonth: prepared.customer.birthday?.month ?? null,
+      },
+      existingId: null,
+    }
+  }
+  if (command.customerId == null) throw new Error("Cadastre o cliente antes de gravar a venda.")
+  const { data, error } = await supabase
+    .from("customers")
+    .select("id, name, phone, archived_at")
+    .eq("id", command.customerId)
+    .maybeSingle()
+  if (error || !data) throw new Error("Cadastre o cliente antes de gravar a venda.")
+  const offered = customersForNewSale([{
+    id: String(data.id),
+    name: String(data.name),
+    phone: String(data.phone),
+    birthday: null,
+    archived: data.archived_at != null,
+  }])
+  if (offered.length === 0) throw new Error("Esse cliente está arquivado e fica fora da venda nova.")
+  return { customerId: String(data.id), create: null, existingId: command.customerId }
+}
+
+function quoteLines(lines: readonly QuoteLine[]) {
+  return lines.map((line) => ({
+    productId: asInt(line.productId, "Escolha um produto da loja."),
+    quantity: line.quantity,
+    unitPriceCents: line.unitPriceCents,
+  }))
+}
+
+async function writeQuote(supabase: SupabaseClient, command: QuoteCommand): Promise<Response> {
+  const missing = command.action === "accept-quote"
+    ? "Não foi possível aceitar o orçamento."
+    : "Não foi possível salvar o orçamento."
+  await assertProducts(
+    supabase,
+    command.lines.map((line) => ({ id: null, productId: line.productId })),
+    [],
+  )
+  const lines = command.lines.map((line) => ({
+    productId: String(line.productId),
+    quantity: line.quantity,
+    unitPriceCents: line.unitPriceCents,
+  }))
+
+  let quote: Quote
+  let create: { name: string; phone: string; birthdayDay: number | null; birthdayMonth: number | null } | null = null
+  let existingId: number | null = null
+  if (command.quoteId != null) {
+    const current = await storedQuote(supabase, command.quoteId, missing)
+    const revised = reviseQuote(current, {
+      lines,
+      reaisCents: command.reaisCents,
+      basisPoints: command.basisPoints,
+      asOf: new Date().toISOString(),
+    })
+    if (!revised.ok) throw new Error(revised.message)
+    quote = revised.quote
+  } else {
+    const customer = await customerForNewQuote(supabase, command)
+    create = customer.create
+    existingId = customer.existingId
+    const sent = sendQuote({
+      customerId: customer.customerId,
+      lines,
+      reaisCents: command.reaisCents,
+      basisPoints: command.basisPoints,
+      sentOn: new Date().toISOString(),
+    })
+    if (!sent.ok) throw new Error(sent.message)
+    quote = sent.quote
+  }
+
+  if (command.action === "accept-quote") {
+    const accepted = acceptQuote(quote, {
+      quoteId: command.quoteId == null ? "novo" : String(command.quoteId),
+      acceptedOn: new Date().toISOString(),
+    })
+    if (!accepted.ok) throw new Error(accepted.message)
+    quote = accepted.quote
+  }
+
+  const discount = quote.discount
+  const { data, error } = await supabase.rpc("save_quote", {
+    p_quote_id: command.quoteId,
+    p_customer_id: create ? null : existingId,
+    p_customer_name: create?.name ?? null,
+    p_customer_phone: create?.phone ?? null,
+    p_birthday_day: create?.birthdayDay ?? null,
+    p_birthday_month: create?.birthdayMonth ?? null,
+    p_discount_kind: discount.kind,
+    p_discount_cents: discount.kind === "reais" ? discount.cents : null,
+    p_discount_bps: discount.kind === "percent" ? discount.basisPoints : null,
+    p_lines: quoteLines(quote.lines),
+    p_accept: command.action === "accept-quote",
+  })
+  if (error) throw new Error(error.message)
+  return json(data)
+}
+
+async function rejectStoredQuote(supabase: SupabaseClient, quoteId: number): Promise<Response> {
+  const current = await storedQuote(supabase, quoteId, "Não foi possível recusar o orçamento.")
+  const rejected = rejectQuote(current)
+  if (!rejected.ok) throw new Error(rejected.message)
+  const { data, error } = await supabase.rpc("reject_quote", { p_quote_id: quoteId })
+  if (error) throw new Error(error.message)
+  return json(data)
+}
+
+function failureFallback(action: string): string {
+  if (action === "accept-quote") return "Não foi possível aceitar o orçamento."
+  if (action === "reject-quote") return "Não foi possível recusar o orçamento."
+  if (action === "save-quote") return "Não foi possível salvar o orçamento."
+  if (action === "confirm") return "Não foi possível confirmar o pedido."
+  if (action === "pay") return "Não foi possível lançar o pagamento."
+  return "Não foi possível salvar o pedido."
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Não foi possível salvar o pedido." }, 405)
 
@@ -483,18 +702,25 @@ Deno.serve(async (req) => {
   if (!parsed.success) return json({ error: "Não foi possível salvar o pedido." }, 400)
 
   try {
-    if (parsed.data.action === "confirm") return await confirm(supabase, parsed.data.orderId)
-    if (parsed.data.action === "pay") return await pay(supabase, parsed.data)
-    if (parsed.data.action === "take_from_shelf") {
-      return await takeFromShelf(supabase, parsed.data.orderId, parsed.data.lineId)
+    const command = parsed.data
+    switch (command.action) {
+      case "confirm":
+        return await confirm(supabase, command.orderId)
+      case "pay":
+        return await pay(supabase, command)
+      case "take_from_shelf":
+        return await takeFromShelf(supabase, command.orderId, command.lineId)
+      case "reject-quote":
+        return await rejectStoredQuote(supabase, command.quoteId)
+      case "save-quote":
+      case "accept-quote":
+        return await writeQuote(supabase, command)
+      case "save":
+        return await save(supabase, command)
     }
-    return await save(supabase, parsed.data)
   } catch (error) {
     const message = error instanceof Error ? error.message : ""
     const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500
-    const fallback = parsed.data.action === "pay"
-      ? "Não foi possível lançar o pagamento."
-      : "Não foi possível salvar o pedido."
-    return json({ error: publicMessage(message, fallback) }, status)
+    return json({ error: publicMessage(message, failureFallback(parsed.data.action)) }, status)
   }
 })

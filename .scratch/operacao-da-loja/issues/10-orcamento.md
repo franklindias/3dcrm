@@ -4,11 +4,15 @@
 
 **Blocked by:** 09 Pedido confirmado
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Dá para vender sem orçamento
-- [ ] Enquanto aguarda, produtos, quantidades, preços e desconto podem mudar
-- [ ] Aceitar cria um pedido confirmado com esses preços e esse desconto
-- [ ] Esse pedido não baixa a prateleira e não entra na fila
-- [ ] O orçamento não reserva peça
-- [ ] Aceito ou recusado não volta a ser editado
+- [x] Dá para vender sem orçamento
+- [x] Enquanto aguarda, produtos, quantidades, preços e desconto podem mudar
+- [x] Aceitar cria um pedido confirmado com esses preços e esse desconto
+- [x] Esse pedido não baixa a prateleira e não entra na fila
+- [x] O orçamento não reserva peça
+- [x] Aceito ou recusado não volta a ser editado
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `967669f`. A migration `20261114070042_orcamento.sql` e a função `orders` já estão no projeto hospedado.
