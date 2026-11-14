@@ -1,0 +1,89 @@
+"use server"
+
+import { revalidatePath } from "next/cache"
+import { redirect } from "next/navigation"
+import { readCustomers } from "@/app/(loja)/clientes/read"
+import { createClient } from "@/lib/supabase/server"
+import {
+  customerById,
+  prepareCustomer,
+  type BirthdayDraft,
+} from "@/supabase/functions/_shared/domain"
+
+export type CustomerFormState = { error: string } | null
+
+async function shopClient() {
+  const supabase = await createClient()
+  const { data } = await supabase.auth.getClaims()
+  if (!data?.claims) redirect("/entrar")
+  return supabase
+}
+
+function birthdayFromForm(formData: FormData): BirthdayDraft | null {
+  const dayRaw = String(formData.get("birthday_day") ?? "").trim()
+  const monthRaw = String(formData.get("birthday_month") ?? "").trim()
+  if (!dayRaw && !monthRaw) return null
+  return {
+    day: dayRaw ? Number(dayRaw) : null,
+    month: monthRaw ? Number(monthRaw) : null,
+  }
+}
+
+export async function saveCustomer(
+  _state: CustomerFormState,
+  formData: FormData,
+): Promise<CustomerFormState> {
+  const supabase = await shopClient()
+  const prepared = prepareCustomer({
+    name: String(formData.get("name") ?? ""),
+    phone: String(formData.get("phone") ?? ""),
+    birthday: birthdayFromForm(formData),
+  })
+  if (!prepared.ok) return { error: prepared.message }
+
+  const { birthday } = prepared.customer
+  const { data, error } = await supabase
+    .from("customers")
+    .insert({
+      name: prepared.customer.name,
+      phone: prepared.customer.phone,
+      birthday_day: birthday?.day ?? null,
+      birthday_month: birthday?.month ?? null,
+    })
+    .select("id")
+
+  if (error || !data?.length) {
+    return { error: "Não foi possível salvar o cliente. Tente de novo." }
+  }
+
+  revalidatePath("/clientes")
+  redirect("/clientes?aviso=salvo")
+}
+
+export async function archiveCustomer(
+  _state: CustomerFormState,
+  formData: FormData,
+): Promise<CustomerFormState> {
+  const id = String(formData.get("id") ?? "")
+  const supabase = await shopClient()
+  const read = await readCustomers()
+  if (read.error) return { error: read.error }
+
+  const customer = customerById(read.customers, id)
+  if (!customer) return { error: "Esse cliente não está na loja." }
+  if (customer.archived) redirect(`/clientes/${id}`)
+
+  const { data, error } = await supabase
+    .from("customers")
+    .update({ archived_at: new Date().toISOString() })
+    .eq("id", id)
+    .select("id")
+
+  if (error || !data?.length) {
+    return { error: "Não foi possível arquivar o cliente. Tente de novo." }
+  }
+
+  revalidatePath("/clientes")
+  revalidatePath(`/clientes/${id}`)
+  redirect(`/clientes/${id}?aviso=arquivado`)
+}
