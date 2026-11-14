@@ -4,6 +4,7 @@ import {
   acceptPrinter,
   adjustFilament,
   adjustSku,
+  blockedConnections,
   listSkus,
   purchaseSku,
   recordFilamentPurchase,
@@ -229,6 +230,21 @@ Deno.test("vida útil de zero horas não é aceita", () => {
   if (decision.message !== "A vida útil precisa ser maior que zero. Informe as horas da máquina.") {
     throw new Error(`mensagem inesperada: ${decision.message}`)
   }
+})
+
+Deno.test("rede sem id de conta fica bloqueada e nomeia a conexão que falta", () => {
+  assertEquals(
+    blockedConnections({
+      instagram: null,
+      tiktok: "conta-tiktok",
+      metaads: "  ",
+      tiktokads: "conta-tiktok-ads",
+    }),
+    [
+      { kind: "instagram", label: "Instagram" },
+      { kind: "metaads", label: "Meta Ads" },
+    ],
+  )
 })
 
 Deno.test("a compra soma a quantidade, grava o custo unitário pago e cria o gasto", () => {
