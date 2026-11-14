@@ -4,9 +4,13 @@
 
 **Blocked by:** 01 Casca autenticada
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A carga tributária começa em zero e o X da média começa em 3
-- [ ] Os valores gravados continuam lá depois de recarregar
-- [ ] Dá para cadastrar mais de uma impressora
-- [ ] Vida útil zero não grava
+- [x] A carga tributária começa em zero e o X da média começa em 3
+- [x] Os valores gravados continuam lá depois de recarregar
+- [x] Dá para cadastrar mais de uma impressora
+- [x] Vida útil zero não grava
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `594b0bf`. A migration `20261114043721_shop_settings_and_printers` já está no projeto hospedado.
