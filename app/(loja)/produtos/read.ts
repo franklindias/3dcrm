@@ -33,6 +33,12 @@ export type MemoryLine = {
   amount: string
 }
 
+export type ProductFileItem = {
+  id: number
+  name: string
+  size: string
+}
+
 export type ProductDraft = {
   productId: number | null
   title: string
@@ -50,6 +56,7 @@ export type ProductDraft = {
   memory: MemoryLine[] | null
   printers: Choice[]
   skus: Choice[]
+  files: ProductFileItem[]
 }
 
 const memoryFields = [
@@ -76,6 +83,13 @@ function asInt(value: number | string | null | undefined): number | null {
 function money(cents: number | null): string | null {
   if (cents == null) return null
   return formatCents(cents)
+}
+
+function formatBytes(bytes: number): string {
+  const format = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 })
+  if (bytes < 1024) return `${new Intl.NumberFormat("pt-BR").format(bytes)} B`
+  if (bytes < 1048576) return `${format.format(bytes / 1024)} KB`
+  return `${format.format(bytes / 1048576)} MB`
 }
 
 function readMemory(value: unknown): MemoryLine[] | null {
@@ -149,7 +163,15 @@ export const readProductDraft = cache(async function readProductDraft(productId:
         .eq("id", productId)
         .maybeSingle()
 
-  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult] =
+  const filesQuery = productId == null
+    ? Promise.resolve({ data: [], error: null })
+    : supabase
+        .from("product_files")
+        .select("id, file_name, byte_size")
+        .eq("product_id", productId)
+        .order("id", { ascending: true })
+
+  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, filesResult] =
     await Promise.all([
       supabase.from("shop_settings").select("failure_rate, profit_rate, tax_rate").maybeSingle(),
       supabase
@@ -172,6 +194,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
             .select("position, sku_id, quantity")
             .eq("product_id", productId)
             .order("position", { ascending: true }),
+      filesQuery,
     ])
 
   if (
@@ -180,7 +203,8 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     skusResult.error ||
     productResult.error ||
     filamentsResult.error ||
-    packagingResult.error
+    packagingResult.error ||
+    filesResult.error
   ) {
     return { draft: null, error: "Não foi possível abrir o produto. Recarregue a página." }
   }
@@ -244,6 +268,12 @@ export const readProductDraft = cache(async function readProductDraft(productId:
       memory: readMemory(product?.quote_memory),
       printers,
       skus,
+      files: (filesResult.data ?? []).flatMap((row) => {
+        const id = asInt(row.id)
+        const size = asInt(row.byte_size)
+        if (id == null || size == null) return []
+        return [{ id, name: String(row.file_name), size: formatBytes(size) }]
+      }),
     },
   }
 })

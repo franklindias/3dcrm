@@ -3,7 +3,8 @@
 import { useActionState, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
-import type { Choice, FilamentDraft, MemoryLine, PackagingDraft } from "@/app/(loja)/produtos/read"
+import { ProductFiles } from "@/app/(loja)/produtos/product-files"
+import type { Choice, FilamentDraft, MemoryLine, PackagingDraft, ProductFileItem } from "@/app/(loja)/produtos/read"
 
 type FormDefaults = {
   productId: number | null
@@ -20,6 +21,7 @@ type FormDefaults = {
   memory: MemoryLine[] | null
   printers: Choice[]
   skus: Choice[]
+  files: ProductFileItem[]
 }
 
 function Field({
@@ -65,30 +67,31 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
   }
 
   return (
-    <form
-      action={action}
-      className="mt-8"
-      autoComplete="off"
-      onSubmit={(event) => {
-        const submitter = event.nativeEvent.submitter
-        if (submitter instanceof HTMLButtonElement && (submitter.value === "calcular" || submitter.value === "salvar")) {
-          setPendingAction(submitter.value)
-        }
-      }}
-    >
-      {defaults.productId != null ? <input type="hidden" name="produto" value={defaults.productId} /> : null}
-      {state?.error ? (
-        <p
-          ref={errorRef}
-          tabIndex={-1}
-          role="alert"
-          className="mb-6 max-w-[720px] rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
+    <div className="mt-8 grid items-start gap-8 min-[1280px]:grid-cols-[minmax(0,720px)_minmax(18rem,1fr)]">
+      <div className="flex max-w-[720px] flex-col gap-8">
+        <form
+          id="produto"
+          action={action}
+          className="flex flex-col gap-8"
+          autoComplete="off"
+          onSubmit={(event) => {
+            const submitter = event.nativeEvent.submitter
+            if (submitter instanceof HTMLButtonElement && (submitter.value === "calcular" || submitter.value === "salvar")) {
+              setPendingAction(submitter.value)
+            }
+          }}
         >
-          {state.error}
-        </p>
-      ) : null}
-      <div className="grid items-start gap-8 min-[1280px]:grid-cols-[minmax(0,720px)_minmax(18rem,1fr)]">
-        <div className="flex max-w-[720px] flex-col gap-8">
+          {defaults.productId != null ? <input type="hidden" name="produto" value={defaults.productId} /> : null}
+          {state?.error ? (
+            <p
+              ref={errorRef}
+              tabIndex={-1}
+              role="alert"
+              className="max-w-[720px] rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
+            >
+              {state.error}
+            </p>
+          ) : null}
           <Field id="nome" label="Nome">
             <input
               id="nome"
@@ -313,9 +316,11 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               {pending && pendingAction === "salvar" ? "Salvando…" : "Salvar produto"}
             </button>
           </div>
-        </div>
+        </form>
+        <ProductFiles productId={defaults.productId} files={defaults.files} />
+      </div>
 
-        <aside aria-label="Memória de cálculo" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
+      <aside aria-label="Memória de cálculo" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
           <h2 className="text-sm text-muted">Preço sugerido</h2>
           {defaults.suggested ? (
             <p className="mt-2 font-serif text-[3rem] leading-[1.1] tracking-[-0.03em] text-ink min-[1280px]:text-[4.5rem]">
@@ -341,6 +346,7 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
             <input
               id="preco_base"
               name="preco_base"
+              form="produto"
               inputMode="decimal"
               defaultValue={defaults.base}
               disabled={defaults.suggested == null}
@@ -352,8 +358,7 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               Nasce do preço sugerido. Você pode ajustar.
             </p>
           </div>
-        </aside>
-      </div>
-    </form>
+      </aside>
+    </div>
   )
 }

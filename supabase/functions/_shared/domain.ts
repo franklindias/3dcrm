@@ -572,3 +572,33 @@ function textOr(value: unknown, fallback: string): string {
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {}
 }
+
+const productFileByteLimit = 52_428_800
+const productFileExtensions = new Set(["stl", "3mf"])
+
+export type ProductFileDecision =
+  | { accepted: true }
+  | { accepted: false; message: string }
+
+export function acceptProductFile(file: { name: string; bytes: number }): ProductFileDecision {
+  const extension = productFileExtension(file.name)
+  if (!productFileExtensions.has(extension)) {
+    return { accepted: false, message: "Anexe um arquivo .stl ou .3mf." }
+  }
+  if (!Number.isInteger(file.bytes) || file.bytes < 0) {
+    return { accepted: false, message: "Não foi possível ler o arquivo. Tente de novo." }
+  }
+  if (file.bytes > productFileByteLimit) {
+    return { accepted: false, message: "O arquivo passa de 50 MB. Envie um arquivo menor." }
+  }
+  return { accepted: true }
+}
+
+function productFileExtension(name: string): string {
+  const trimmed = name.trim()
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  const base = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).trim()
+  const dot = base.lastIndexOf(".")
+  if (dot <= 0 || dot === base.length - 1) return ""
+  return base.slice(dot + 1).toLocaleLowerCase("pt-BR")
+}
