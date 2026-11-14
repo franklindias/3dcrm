@@ -1,3 +1,4 @@
+import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import {
@@ -44,6 +45,7 @@ export type QueueLine = {
   grams: GramField[]
   packagingLabel: string
   attempts: AttemptView[]
+  files: { id: number; name: string }[]
 }
 
 export type ReadyOrder = {
@@ -163,6 +165,7 @@ export async function readProduction(): Promise<{
     { data: packaging, error: packagingError },
     { data: attempts, error: attemptError },
     { data: printers, error: printerError },
+    fileLinks,
   ] = await Promise.all([
     productIds.length === 0
       ? Promise.resolve({ data: [], error: null })
@@ -177,9 +180,10 @@ export async function readProduction(): Promise<{
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("production_attempts").select("order_item_id, printer_id, grams, created_at").in("order_item_id", lineIds),
     supabase.from("printers").select("id, watts, purchase_price_centavos").order("id", { ascending: true }),
+    readProductFileLinks(productIds),
   ])
 
-  if (productError || filamentError || packagingError || attemptError || printerError) {
+  if (productError || filamentError || packagingError || attemptError || printerError || fileLinks.error) {
     return { pending: [], queue: [], printers: [], readyOrders: [], error: readError }
   }
 
@@ -308,6 +312,7 @@ export async function readProduction(): Promise<{
       grams,
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByLine.get(id) ?? [],
+      files: fileLinks.links[String(productId)] ?? [],
     })
   }
 
