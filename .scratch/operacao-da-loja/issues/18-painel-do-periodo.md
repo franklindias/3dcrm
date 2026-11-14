@@ -4,12 +4,16 @@
 
 **Blocked by:** 03 Compra de filamento, 04 Compra de insumo, 08 Cliente, 12 Prateleira no pedido, 17 Alerta sem pagamento
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Vendido soma pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação
-- [ ] Recebido soma os pagamentos do período, inclusive os negativos
-- [ ] A receber é o saldo ainda aberto
-- [ ] Gastos somam compras e gastos avulsos do período
-- [ ] Trocar o período troca os quatro números
-- [ ] Aniversariantes são os dos próximos 7 dias
-- [ ] Insumo e prateleira abaixo do mínimo aparecem
+- [x] Vendido soma pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação
+- [x] Recebido soma os pagamentos do período, inclusive os negativos
+- [x] A receber é o saldo ainda aberto
+- [x] Gastos somam compras e gastos avulsos do período
+- [x] Trocar o período troca os quatro números
+- [x] Aniversariantes são os dos próximos 7 dias
+- [x] Insumo e prateleira abaixo do mínimo aparecem
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `69b23d6`. A migração `20261114080320_prateleira_minimo.sql` está no ramo e já estava aplicada no remoto.
