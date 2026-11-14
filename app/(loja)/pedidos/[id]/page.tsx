@@ -4,6 +4,7 @@ import { notFound } from "next/navigation"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
 import { ShelfFulfillment } from "@/app/(loja)/pedidos/shelf-fulfillment"
 import { readOrder, readOrderProducts } from "@/app/(loja)/pedidos/read"
+import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { SendOrderLines } from "@/app/(loja)/producao/queue"
 import { centsToReaisInput, discountToInput } from "@/lib/money"
 import { orderReady } from "@/supabase/functions/_shared/domain"
@@ -46,12 +47,16 @@ export default async function Page({ params, searchParams }: PageProps) {
   const { id } = await params
   const { aviso, erro } = await searchParams
   const [read, products] = await Promise.all([readOrder(id), readOrderProducts()])
-  if (read.error || products.error) {
+  const files = await readProductFileLinks([
+    ...products.products.map((item) => item.id),
+    ...(read.order?.lines.map((line) => line.productId) ?? []),
+  ])
+  if (read.error || products.error || files.error) {
     return (
       <article className="enter max-w-[720px]">
         <h1 className="font-serif text-[2rem] leading-[1.1] tracking-[-0.03em] text-ink">Pedido</h1>
         <p role="alert" className="mt-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {read.error ?? products.error}
+          {read.error ?? products.error ?? files.error}
         </p>
       </article>
     )
@@ -105,6 +110,7 @@ export default async function Page({ params, searchParams }: PageProps) {
           productName: line.productName,
           statusLabel: line.productionStatus ? productionLabel[line.productionStatus] : undefined,
         }))}
+        filesByProduct={files.links}
         discountKind={order.discountKind}
         discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
         confirmable={order.status === "draft"}

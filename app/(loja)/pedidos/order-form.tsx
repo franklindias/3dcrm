@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react"
 import { saveOrder, type OrderFormState } from "@/app/(loja)/pedidos/actions"
 import { MONTHS } from "@/app/(loja)/clientes/months"
+import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import type { OrderProduct } from "@/app/(loja)/pedidos/read"
 import {
   centsToReaisInput,
@@ -31,6 +32,7 @@ type OrderFormProps = {
   products: OrderProduct[]
   customer: { id: string; name: string } | null
   lines: OrderFormLine[]
+  filesByProduct: Record<string, { id: number; name: string }[]>
   discountKind: "reais" | "percent"
   discountValue: string
   confirmable: boolean
@@ -49,6 +51,7 @@ export function OrderForm({
   products,
   customer,
   lines: initialLines,
+  filesByProduct,
   discountKind,
   discountValue,
   confirmable,
@@ -246,6 +249,7 @@ export function OrderForm({
         ) : null}
         {lines.map((line, index) => {
           const product = products.find((item) => String(item.id) === line.productId)
+          const files = filesByProduct[line.productId] ?? []
           return (
             <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-4">
@@ -348,6 +352,7 @@ export function OrderForm({
                   />
                 </div>
               ) : null}
+              {files.length > 0 ? <DownloadFiles files={files} /> : null}
             </div>
           )
         })}

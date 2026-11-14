@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1"
 
-import { acceptProductFile } from "./domain.ts"
+import { acceptProductFile, downloadableFiles } from "./domain.ts"
 
 Deno.test("stl e 3mf de até 50 MB entram", () => {
   assertEquals(acceptProductFile({ name: "suporte-camera.stl", bytes: 42 }), { accepted: true })
@@ -22,6 +22,20 @@ Deno.test("outro formato não entra", () => {
     accepted: false,
     message: "Anexe um arquivo .stl ou .3mf.",
   })
+})
+
+Deno.test("produto sem arquivo não oferece download", () => {
+  assertEquals(downloadableFiles([]), [])
+  assertEquals(
+    downloadableFiles([
+      { id: "4", name: "suporte-camera.stl" },
+      { id: "5", name: "tampa.3mf" },
+    ]),
+    [
+      { id: "4", name: "suporte-camera.stl" },
+      { id: "5", name: "tampa.3mf" },
+    ],
+  )
 })
 
 Deno.test("arquivo acima de 50 MB não entra", () => {
