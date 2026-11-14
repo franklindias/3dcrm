@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1"
 
-import { quoteUnit, ratesForNewProduct } from "./pricing.ts"
+import { quoteUnit, ratesForNewProduct, staleCost } from "./pricing.ts"
 
 const vector = {
   filaments: [{ grams: 50, centsPerKg: 8000 }],
@@ -119,4 +119,95 @@ Deno.test("carga tributária maior ou igual a 1 não calcula", () => {
 
 Deno.test("vida útil zero não calcula", () => {
   assertEquals(quoteUnit({ ...vector, usefulLifeHours: 0 }), { ok: false, reason: "printer_life" })
+})
+
+Deno.test("kWh que leva o sugerido de 2927 para 2954 centavos marca o kWh", () => {
+  const today = { ...vector, kwhCents: 180 }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 2954)
+  assertEquals(staleCost(vector, today, 2927), "kWh mudou")
+})
+
+Deno.test("os mesmos custos não marcam o sugerido de 2927 centavos", () => {
+  assertEquals(staleCost(vector, { ...vector }, 2927), null)
+})
+
+Deno.test("kWh de 91 centavos mantém 2927 e não marca", () => {
+  const today = { ...vector, kwhCents: 91 }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 2927)
+  assertEquals(staleCost(vector, today, 2927), null)
+})
+
+Deno.test("máquina que leva o sugerido para 3077 centavos marca a máquina", () => {
+  const today = { ...vector, machineCents: 600000 }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 3077)
+  assertEquals(staleCost(vector, today, 2927), "máquina mudou")
+})
+
+Deno.test("filamento que leva o sugerido para 3094 centavos marca o filamento", () => {
+  const today = { ...vector, filaments: [{ grams: 50, centsPerKg: 10000 }] }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 3094)
+  assertEquals(staleCost(vector, today, 2927), "filamento mudou")
+})
+
+Deno.test("insumo que leva o sugerido para 3344 centavos marca o insumo", () => {
+  const today = { ...vector, packaging: [{ quantity: 1, unitCostCents: 500 }] }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 3344)
+  assertEquals(staleCost(vector, today, 2927), "insumo mudou")
+})
+
+Deno.test("mão de obra que leva o sugerido para 4594 centavos marca a mão de obra", () => {
+  const today = { ...vector, laborCentsPerHour: 6000 }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 4594)
+  assertEquals(staleCost(vector, today, 2927), "mão de obra mudou")
+})
+
+Deno.test("taxa de falha que leva o sugerido para 3293 centavos marca a taxa de falha", () => {
+  const today = { ...vector, failureRate: "0.20" }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 3293)
+  assertEquals(staleCost(vector, today, 2927), "taxa de falha mudou")
+})
+
+Deno.test("lucro muda o sugerido para 3122 centavos e não marca custo", () => {
+  const today = { ...vector, profitRate: "0.60" }
+  const quote = quoteUnit(today)
+  assertEquals(quote.ok, true)
+  if (!quote.ok) return
+  assertEquals(quote.suggestedCents, 3122)
+  assertEquals(staleCost(vector, today, 2927), null)
+})
+
+Deno.test("kWh que não muda o centavo fica de fora quando a mão de obra muda", () => {
+  const today = { ...vector, kwhCents: 91, laborCentsPerHour: 6000 }
+  assertEquals(staleCost(vector, today, 2927), "mão de obra mudou")
+})
+
+Deno.test("kWh e máquina que mudam o sugerido entram os dois na marca", () => {
+  const today = { ...vector, kwhCents: 180, machineCents: 600000 }
+  assertEquals(staleCost(vector, today, 2927), "kWh e máquina mudaram")
+})
+
+Deno.test("taxa de falha escrita com vírgula igual não marca", () => {
+  const today = { ...vector, failureRate: "0,10" }
+  assertEquals(staleCost(vector, today, 2927), null)
 })

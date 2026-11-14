@@ -50,6 +50,21 @@ export type ShopRates = {
   taxRate: string
 }
 
+export type PricedInputs = {
+  filaments: { type: string; color: string; grams: number; centsPerKg: number }[]
+  minutes: number
+  watts: number
+  machineCents: number
+  usefulLifeHours: number
+  kwhCents: number
+  handlingMinutes: number
+  laborCentsPerHour: number
+  packaging: { skuId: number; quantity: number; unitCostCents: number }[]
+  failureRate: string
+  profitRate: string
+  taxRate: string
+}
+
 type Rational = {
   n: bigint
   d: bigint
@@ -198,4 +213,109 @@ export function quoteUnit(input: QuoteInput): Quote {
       taxCents: cents(roundHalfUp(sub(exact, withProfit))),
     },
   }
+}
+
+type CostKind = "kwh" | "printer" | "filament" | "packaging" | "labor" | "failure"
+
+const costLabels: readonly { kind: CostKind; label: string }[] = [
+  { kind: "kwh", label: "kWh" },
+  { kind: "printer", label: "máquina" },
+  { kind: "filament", label: "filamento" },
+  { kind: "packaging", label: "insumo" },
+  { kind: "labor", label: "mão de obra" },
+  { kind: "failure", label: "taxa de falha" },
+]
+
+function sameRate(left: string, right: string): boolean {
+  const a = parseRate(left)
+  const b = parseRate(right)
+  if (!a || !b) return left.trim() === right.trim()
+  return a.n === b.n && a.d === b.d
+}
+
+function sameFilamentCosts(stored: readonly FilamentCost[], today: readonly FilamentCost[]): boolean {
+  if (stored.length !== today.length) return false
+  return stored.every((line, index) => line.centsPerKg === today[index]?.centsPerKg)
+}
+
+function samePackagingCosts(stored: readonly PackagingCost[], today: readonly PackagingCost[]): boolean {
+  if (stored.length !== today.length) return false
+  return stored.every((line, index) => line.unitCostCents === today[index]?.unitCostCents)
+}
+
+function costChanged(kind: CostKind, stored: QuoteInput, today: QuoteInput): boolean {
+  if (kind === "kwh") return stored.kwhCents !== today.kwhCents
+  if (kind === "printer") {
+    return (
+      stored.watts !== today.watts ||
+      stored.machineCents !== today.machineCents ||
+      stored.usefulLifeHours !== today.usefulLifeHours
+    )
+  }
+  if (kind === "filament") return !sameFilamentCosts(stored.filaments, today.filaments)
+  if (kind === "packaging") return !samePackagingCosts(stored.packaging, today.packaging)
+  if (kind === "labor") return stored.laborCentsPerHour !== today.laborCentsPerHour
+  return !sameRate(stored.failureRate, today.failureRate)
+}
+
+function withCost(kind: CostKind, stored: QuoteInput, today: QuoteInput): QuoteInput {
+  if (kind === "kwh") return { ...stored, kwhCents: today.kwhCents }
+  if (kind === "printer") {
+    return {
+      ...stored,
+      watts: today.watts,
+      machineCents: today.machineCents,
+      usefulLifeHours: today.usefulLifeHours,
+    }
+  }
+  if (kind === "filament") {
+    if (stored.filaments.length !== today.filaments.length) return { ...stored, filaments: today.filaments }
+    return {
+      ...stored,
+      filaments: stored.filaments.map((line, index) => ({
+        grams: line.grams,
+        centsPerKg: today.filaments[index]?.centsPerKg ?? line.centsPerKg,
+      })),
+    }
+  }
+  if (kind === "packaging") {
+    if (stored.packaging.length !== today.packaging.length) return { ...stored, packaging: today.packaging }
+    return {
+      ...stored,
+      packaging: stored.packaging.map((line, index) => ({
+        quantity: line.quantity,
+        unitCostCents: today.packaging[index]?.unitCostCents ?? line.unitCostCents,
+      })),
+    }
+  }
+  if (kind === "labor") return { ...stored, laborCentsPerHour: today.laborCentsPerHour }
+  return { ...stored, failureRate: today.failureRate }
+}
+
+function suggestedCents(input: QuoteInput): number | null {
+  const quote = quoteUnit(input)
+  return quote.ok ? quote.suggestedCents : null
+}
+
+function markPhrase(labels: readonly string[]): string {
+  if (labels.length === 1) return `${labels[0]} mudou`
+  if (labels.length === 2) return `${labels[0]} e ${labels[1]} mudaram`
+  return `${labels.slice(0, -1).join(", ")} e ${labels[labels.length - 1]} mudaram`
+}
+
+// Compara as entradas gravadas com os custos de hoje chamando quoteUnit.
+// O preço base não entra: a marca só existe quando o sugerido de hoje é outro.
+export function staleCost(stored: QuoteInput, today: QuoteInput, storedSuggestedCents: number): string | null {
+  const todayCents = suggestedCents(today)
+  if (todayCents == null || todayCents === storedSuggestedCents) return null
+
+  const changed = costLabels.filter((cost) => costChanged(cost.kind, stored, today))
+  if (changed.length === 0) return null
+
+  const moving = changed.filter((cost) => {
+    const mixed = suggestedCents(withCost(cost.kind, stored, today))
+    return mixed != null && mixed !== storedSuggestedCents
+  })
+  const named = (moving.length > 0 ? moving : changed).map((cost) => cost.label)
+  return markPhrase(named)
 }

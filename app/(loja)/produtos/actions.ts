@@ -162,3 +162,24 @@ export async function saveProduct(_state: ProductFormState, formData: FormData):
   revalidatePath(`/produtos/${savedId}`)
   redirect(`/produtos/${savedId}?ok=${action === "calcular" ? "calculado" : "salvo"}`)
 }
+
+export async function recalculateProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
+  const productId = Number(String(formData.get("produto") ?? ""))
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return { error: "Não foi possível recalcular o preço." }
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const { data, error } = await supabase.functions.invoke("pricing", {
+    body: { action: "recalculate", productId },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível recalcular o preço.") }
+
+  const savedId = readProductId(data)
+  if (savedId == null) return { error: "Não foi possível recalcular o preço." }
+
+  revalidatePath("/produtos")
+  revalidatePath(`/produtos/${savedId}`)
+  redirect(`/produtos/${savedId}?ok=recalculado`)
+}

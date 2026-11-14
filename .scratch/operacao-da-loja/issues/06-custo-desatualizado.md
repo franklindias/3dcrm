@@ -4,10 +4,14 @@
 
 **Blocked by:** 05 Produto com preço
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A marca aparece na lista, na ficha e ao escolher o produto
-- [ ] A marca diz qual custo mudou
-- [ ] O preço base gravado não muda sozinho
-- [ ] Dá para recalcular quando o dono pedir, e a marca sai se o sugerido voltar a bater
-- [ ] O produto marcado continua podendo ser escolhido
+- [x] A marca aparece na lista, na ficha e ao escolher o produto
+- [x] A marca diz qual custo mudou
+- [x] O preço base gravado não muda sozinho
+- [x] Dá para recalcular quando o dono pedir, e a marca sai se o sugerido voltar a bater
+- [x] O produto marcado continua podendo ser escolhido
+
+## Comments
+
+Entrou em `integration/operacao-da-loja` no commit `460e3fc`. A migration `20261114055740_custo_desatualizado.sql` e a função `pricing` já estão no projeto hospedado.

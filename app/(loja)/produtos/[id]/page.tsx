@@ -11,6 +11,7 @@ type PageProps = {
 const notices: Record<string, string> = {
   calculado: "Preço calculado",
   salvo: "Produto salvo",
+  recalculado: "Preço recalculado",
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
