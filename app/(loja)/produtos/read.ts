@@ -1,6 +1,5 @@
 import { cache } from "react"
 import { formatCentavos, formatRate } from "@/app/(loja)/ajustes/money"
-import { costMark, filamentKey, type LiveCosts } from "@/app/(loja)/produtos/cost-mark"
 import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 
@@ -99,73 +98,32 @@ function formatBytes(bytes: number): string {
   return `${format.format(bytes / 1048576)} MB`
 }
 
-function rateText(value: unknown): string {
-  if (typeof value === "string" && value.trim()) return value.trim()
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return String(value)
-  return "0"
-}
+async function fetchMarks(productIds: number[]): Promise<Map<number, string | null>> {
+  const marks = new Map<number, string | null>()
+  const ids = [...new Set(productIds.filter((id) => Number.isInteger(id) && id > 0))]
+  if (ids.length === 0) return marks
 
-type SettingsCostRow = {
-  kwh_centavos?: number | string | null
-  labor_centavos_per_hour?: number | string | null
-  failure_rate?: number | string | null
-} | null
+  const supabase = await createClient()
+  const { data: sessionData } = await supabase.auth.getSession()
+  const accessToken = sessionData.session?.access_token
+  if (!accessToken) return marks
 
-type PrinterCostRow = {
-  id: number | string
-  purchase_price_centavos: number | string
-  useful_life_hours: number | string
-  watts: number | string
-}
-
-type FilamentCostRow = {
-  type: string
-  color: string
-  average_cents_per_kg: number | string | null
-}
-
-type SkuCostRow = {
-  id: number | string
-  unit_cost_cents: number | string
-}
-
-function liveCosts(
-  settings: SettingsCostRow,
-  printers: readonly PrinterCostRow[],
-  filaments: readonly FilamentCostRow[],
-  skus: readonly SkuCostRow[],
-): LiveCosts {
-  const printerMap = new Map<number, { watts: number; machineCents: number; usefulLifeHours: number }>()
-  for (const row of printers) {
-    const id = asInt(row.id)
-    const watts = asInt(row.watts)
-    const machineCents = asInt(row.purchase_price_centavos)
-    const usefulLifeHours = asInt(row.useful_life_hours)
-    if (id == null || watts == null || machineCents == null || usefulLifeHours == null) continue
-    printerMap.set(id, { watts, machineCents, usefulLifeHours })
+  const { data, error } = await supabase.functions.invoke("pricing", {
+    body: { action: "marks", productIds: ids },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error || !data || typeof data !== "object" || !("marks" in data) || !Array.isArray((data as { marks: unknown }).marks)) {
+    return marks
   }
 
-  const filamentMap = new Map<string, number | null>()
-  for (const row of filaments) {
-    filamentMap.set(filamentKey(row.type, row.color), asInt(row.average_cents_per_kg))
+  for (const item of (data as { marks: unknown[] }).marks) {
+    if (!item || typeof item !== "object") continue
+    const row = item as { productId?: unknown; staleCost?: unknown }
+    const productId = asInt(row.productId as number | string | null | undefined)
+    if (productId == null) continue
+    marks.set(productId, typeof row.staleCost === "string" && row.staleCost.trim() ? row.staleCost : null)
   }
-
-  const skuMap = new Map<number, number>()
-  for (const row of skus) {
-    const id = asInt(row.id)
-    const cost = asInt(row.unit_cost_cents)
-    if (id == null || cost == null) continue
-    skuMap.set(id, cost)
-  }
-
-  return {
-    kwhCents: asInt(settings?.kwh_centavos) ?? 0,
-    laborCentsPerHour: asInt(settings?.labor_centavos_per_hour) ?? 0,
-    failureRate: rateText(settings?.failure_rate),
-    printer: (id) => printerMap.get(id) ?? null,
-    filamentCents: (type, color) => filamentMap.get(filamentKey(type, color)) ?? null,
-    skuCents: (skuId) => skuMap.get(skuId) ?? null,
-  }
+  return marks
 }
 
 function readMemory(value: unknown): MemoryLine[] | null {
@@ -192,40 +150,34 @@ function ratesLabel(
 
 export async function readCatalog(availability: Availability): Promise<{ items: CatalogItem[]; error: string | null }> {
   const supabase = await createClient()
-  const [productsResult, settingsResult, printersResult, filamentsResult, skusResult] = await Promise.all([
-    supabase
-      .from("products")
-      .select("id, name, suggested_cents, base_cents, printer_id, quote_inputs, archived_at")
-      .eq("availability", availability)
-      .order("name", { ascending: true })
-      .order("id", { ascending: true }),
-    supabase.from("shop_settings").select("kwh_centavos, labor_centavos_per_hour, failure_rate").maybeSingle(),
-    supabase.from("printers").select("id, purchase_price_centavos, useful_life_hours, watts"),
-    supabase.from("filaments").select("type, color, average_cents_per_kg"),
-    supabase.from("skus").select("id, unit_cost_cents"),
-  ])
+  const productsResult = await supabase
+    .from("products")
+    .select("id, name, suggested_cents, base_cents, archived_at")
+    .eq("availability", availability)
+    .order("name", { ascending: true })
+    .order("id", { ascending: true })
 
-  if (productsResult.error || settingsResult.error || printersResult.error || filamentsResult.error || skusResult.error) {
+  if (productsResult.error) {
     return { items: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
   }
 
-  const live = liveCosts(
-    settingsResult.data,
-    (printersResult.data ?? []) as PrinterCostRow[],
-    (filamentsResult.data ?? []) as FilamentCostRow[],
-    (skusResult.data ?? []) as SkuCostRow[],
-  )
+  const rows = productsResult.data ?? []
+  const marks = await fetchMarks(rows.flatMap((row) => {
+    const id = asInt(row.id)
+    return id == null ? [] : [id]
+  }))
 
-  const items = (productsResult.data ?? []).map((row) => {
-    const suggestedCents = asInt(row.suggested_cents)
-    return {
-      id: Number(row.id),
+  const items = rows.flatMap((row) => {
+    const id = asInt(row.id)
+    if (id == null) return []
+    return [{
+      id,
       name: String(row.name),
-      suggested: money(suggestedCents),
+      suggested: money(asInt(row.suggested_cents)),
       base: money(asInt(row.base_cents)),
-      staleCost: costMark(row.quote_inputs, suggestedCents, asInt(row.printer_id), live),
+      staleCost: marks.get(id) ?? null,
       archived: row.archived_at != null,
-    }
+    }]
   })
   return { items, error: null }
 }
@@ -273,7 +225,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     ? Promise.resolve({ data: null, error: null })
     : supabase.from("shelf_stock").select("quantity, minimum").eq("product_id", productId).maybeSingle()
 
-  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, averagesResult, filesResult, shelfResult] =
+  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, filesResult, shelfResult] =
     await Promise.all([
       supabase
         .from("shop_settings")
@@ -299,7 +251,6 @@ export const readProductDraft = cache(async function readProductDraft(productId:
             .select("position, sku_id, quantity")
             .eq("product_id", productId)
             .order("position", { ascending: true }),
-      supabase.from("filaments").select("type, color, average_cents_per_kg"),
       filesQuery,
       shelfQuery,
     ])
@@ -311,7 +262,6 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     productResult.error ||
     filamentsResult.error ||
     packagingResult.error ||
-    averagesResult.error ||
     filesResult.error ||
     shelfResult.error
   ) {
@@ -329,12 +279,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
   const availability: Availability = product?.availability === "made_to_order" ? "made_to_order" : "for_sale"
   const suggestedCents = asInt(product?.suggested_cents)
   const baseCents = asInt(product?.base_cents)
-  const live = liveCosts(
-    settings,
-    (printersResult.data ?? []) as PrinterCostRow[],
-    (averagesResult.data ?? []) as FilamentCostRow[],
-    (skusResult.data ?? []) as SkuCostRow[],
-  )
+  const marks = productId == null ? new Map<number, string | null>() : await fetchMarks([productId])
 
   const filaments = (filamentsResult.data ?? []).map((row) => ({
     type: String(row.type),
@@ -381,9 +326,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
       ratesLabel: ratesLabel(failure, profit, tax, stored),
       suggested: money(suggestedCents),
       memory: readMemory(product?.quote_memory),
-      staleCost: product
-        ? costMark(product.quote_inputs, suggestedCents, asInt(product.printer_id), live)
-        : null,
+      staleCost: productId == null ? null : marks.get(productId) ?? null,
       printers,
       skus,
       shelfQuantity: asInt(shelfResult.data?.quantity) ?? 0,

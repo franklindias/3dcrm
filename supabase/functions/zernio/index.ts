@@ -58,13 +58,18 @@ Deno.serve(async (request) => {
     return json({ error: "Método não aceito." }, 405)
   }
 
+  const eventName = request.headers.get("X-Zernio-Event") ?? request.headers.get("X-Late-Event") ?? ""
+  const signature = request.headers.get("X-Zernio-Signature") ?? request.headers.get("X-Late-Signature") ?? ""
+  const scheduleSecret = request.headers.get("X-Zernio-Schedule")
+  if (eventName || signature) {
+    return await receiveWebhook(await request.text(), eventName, signature)
+  }
+  if (scheduleSecret !== null) return await receiveSchedule(scheduleSecret)
+
   const caller = await clientForCaller(request)
   if (caller instanceof Response) return caller
 
   const raw = await request.text()
-  const eventName = request.headers.get("X-Zernio-Event") ?? request.headers.get("X-Late-Event") ?? ""
-  const signature = request.headers.get("X-Zernio-Signature") ?? request.headers.get("X-Late-Signature") ?? ""
-  if (eventName || signature) return await receiveWebhook(raw, eventName, signature)
 
   let payload: unknown
   try {
@@ -584,6 +589,60 @@ function json(
   status = 200,
 ): Response {
   return Response.json(body, { status })
+}
+
+async function receiveSchedule(given: string): Promise<Response> {
+  const secret = Deno.env.get("ZERNIO_SYNC_SECRET") ?? ""
+  if (!secret || !(await secretMatches(secret, given))) {
+    return json({ error: "Assinatura recusada." }, 401)
+  }
+
+  const zernioKey = Deno.env.get("ZERNIO_API_KEY") ?? ""
+  if (!zernioKey) return json({ error: "Falta configurar a Zernio na função." }, 500)
+
+  const admin = serviceClient()
+  if (admin instanceof Response) return admin
+
+  try {
+    return await syncShop(admin, zernioKey)
+  } catch (error) {
+    console.error("zernio_schedule", error instanceof Error ? error.name : "error")
+    return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
+  }
+}
+
+async function syncShop(admin: SupabaseClient, zernioKey: string): Promise<Response> {
+  const { data, error } = await admin
+    .from("shop_settings")
+    .select("owner_id, zernio_profile_id")
+    .not("zernio_profile_id", "is", null)
+  if (error) return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
+
+  let stored = 0
+  for (const shop of data ?? []) {
+    const ownerId = shop.owner_id
+    const profileId = shop.zernio_profile_id
+    if (typeof ownerId !== "string" || typeof profileId !== "string" || !profileId.trim()) continue
+    const accounts = await accountIdsForOwner(admin, ownerId)
+    const result = await syncStoredMetrics(admin, zernioKey, ownerId, profileId, accounts, "all")
+    if (!result.ok) return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
+    stored += result.stored
+  }
+  return json({ stored })
+}
+
+async function secretMatches(secret: string, given: string): Promise<boolean> {
+  if (!given) return false
+  const encoder = new TextEncoder()
+  const [expected, actual] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(secret)),
+    crypto.subtle.digest("SHA-256", encoder.encode(given)),
+  ])
+  const left = new Uint8Array(expected)
+  const right = new Uint8Array(actual)
+  let diff = 0
+  for (let index = 0; index < left.length; index += 1) diff |= left[index] ^ right[index]
+  return diff === 0
 }
 
 async function receiveWebhook(raw: string, eventName: string, signature: string): Promise<Response> {

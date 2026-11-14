@@ -28,7 +28,9 @@ import {
   metricView,
   panelFigures,
   panelWindow,
+  periodExpenseBuckets,
   purchaseSku,
+  recordLooseExpense,
   shelvesBelowMinimum,
   shopCalendarDate,
   recordFilamentPurchase,
@@ -1797,6 +1799,92 @@ Deno.test("cancelar uma linha pronta para o cliente manda a quantidade para a pr
   assertEquals(result.order.lines[0].quantity, 2)
   assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
   assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+})
+
+Deno.test("cancelar linha pronta sob encomenda não devolve peça à prateleira", () => {
+  const result = cancelOrderLine({
+    order: {
+      status: "confirmed",
+      totalCents: 4_500,
+      lines: [{
+        ...linhaDoPedido,
+        quantity: 1,
+        unitPriceCents: 4_500,
+        availability: "made_to_order",
+        productionStatus: "ready",
+        takenFromShelf: false,
+      }],
+      payments: [{ method: "pix", amountCents: 2_000 }],
+    },
+    lineId: "linha-1",
+    stock: {
+      shelves: [{ productId: "suporte", quantity: 3 }],
+      filament: [{ type: "PLA", color: "branco", grams: 958 }],
+      packaging: [{ id: "saco", quantity: 4 }],
+    },
+  })
+
+  assertEquals(result.ok, true)
+  if (!result.ok) return
+  assertEquals(result.order.lines[0].canceled, true)
+  assertEquals(result.order.lines[0].quantity, 1)
+  assertEquals(result.order.lines[0].unitPriceCents, 4_500)
+  assertEquals(result.order.status, "canceled")
+  assertEquals(result.order.payments, [{ method: "pix", amountCents: 2_000 }])
+  assertEquals(result.stock.shelves, [{ productId: "suporte", quantity: 3 }])
+  assertEquals(result.stock.filament, [{ type: "PLA", color: "branco", grams: 958 }])
+  assertEquals(result.stock.packaging, [{ id: "saco", quantity: 4 }])
+})
+
+Deno.test("aluguel, luz, internet, manutenção e marketing entram no gasto do período", () => {
+  const rent = recordLooseExpense({ amountCents: 150_000, occurredOn: "2026-11-03", category: "rent" })
+  const power = recordLooseExpense({ amountCents: 18_750, occurredOn: "2026-11-04", category: "electricity" })
+  const net = recordLooseExpense({ amountCents: 9_990, occurredOn: "2026-11-05", category: "internet" })
+  const upkeep = recordLooseExpense({ amountCents: 6_400, occurredOn: "2026-11-06", category: "maintenance" })
+  const ads = recordLooseExpense({ amountCents: 2_500, occurredOn: "2026-11-07", category: "marketing" })
+  assertEquals(rent.ok, true)
+  assertEquals(power.ok, true)
+  assertEquals(net.ok, true)
+  assertEquals(upkeep.ok, true)
+  assertEquals(ads.ok, true)
+  if (!rent.ok || !power.ok || !net.ok || !upkeep.ok || !ads.ok) return
+  assertEquals(rent.amountCents, 150_000)
+  assertEquals(power.amountCents, 18_750)
+  assertEquals(net.amountCents, 9_990)
+  assertEquals(upkeep.amountCents, 6_400)
+  assertEquals(ads.amountCents, 2_500)
+  assertEquals(
+    recordLooseExpense({ amountCents: 8_000, occurredOn: "2026-11-02", category: "filament" }).ok,
+    false,
+  )
+  assertEquals(
+    recordLooseExpense({ amountCents: 2_500, occurredOn: "2026-11-02", category: "supply" }).ok,
+    false,
+  )
+
+  const buckets = periodExpenseBuckets([
+    { category: "filament", on: "2026-11-02", amountCents: 8_000 },
+    { category: "supply", on: "2026-11-02", amountCents: 2_500 },
+    { category: "rent", on: "2026-11-03", amountCents: 150_000 },
+    { category: "electricity", on: "2026-11-04", amountCents: 18_750 },
+    { category: "internet", on: "2026-11-05", amountCents: 9_990 },
+    { category: "maintenance", on: "2026-11-06", amountCents: 6_400 },
+    { category: "marketing", on: "2026-11-07", amountCents: 2_500 },
+    { category: "rent", on: "2026-10-01", amountCents: 99_999 },
+  ])
+  const figures = panelFigures({
+    start: "2026-11-01",
+    end: "2026-11-30",
+    orders: [],
+    payments: [],
+    filamentPurchases: buckets.filamentPurchases,
+    supplyPurchases: buckets.supplyPurchases,
+    looseExpenses: buckets.looseExpenses,
+  })
+
+  assertEquals(buckets.looseExpenses.map((item) => item.amountCents), [150_000, 18_750, 9_990, 6_400, 2_500, 99_999])
+  assertEquals(figures.soldCents, 0)
+  assertEquals(figures.spentCents, 198_140)
 })
 
 Deno.test("filamento já consumido ou perdido no cancelamento continua baixado", () => {

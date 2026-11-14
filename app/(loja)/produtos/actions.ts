@@ -4,7 +4,7 @@ import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { parseGrams, parseReaisToCents } from "@/lib/money"
+import { formatCents, parseGrams, parseReaisToCents } from "@/lib/money"
 
 export type ProductFormState = { error: string } | null
 
@@ -182,4 +182,57 @@ export async function recalculateProduct(_state: ProductFormState, formData: For
   revalidatePath("/produtos")
   revalidatePath(`/produtos/${savedId}`)
   redirect(`/produtos/${savedId}?ok=recalculado`)
+}
+
+const memoryFields = [
+  ["materialCents", "Material"],
+  ["energyCents", "Energia"],
+  ["depreciationCents", "Depreciação"],
+  ["packagingCents", "Embalagem"],
+  ["handlingCents", "Manipulação"],
+  ["failureCents", "Falha"],
+  ["profitCents", "Lucro"],
+  ["taxCents", "Tributo"],
+] as const
+
+export type PricePreview =
+  | { suggested: string; memory: { label: string; amount: string }[] }
+  | { error: string }
+
+function previewMemory(value: unknown): { label: string; amount: string }[] | null {
+  if (!value || typeof value !== "object") return null
+  const record = value as Record<string, unknown>
+  const lines: { label: string; amount: string }[] = []
+  for (const [key, label] of memoryFields) {
+    const raw = record[key]
+    const cents = typeof raw === "number" ? raw : Number(raw)
+    if (!Number.isSafeInteger(cents)) return null
+    lines.push({ label, amount: formatCents(cents) })
+  }
+  return lines
+}
+
+export async function previewProductPrice(input: {
+  productId: number | null
+  name: string
+  availability: "for_sale" | "made_to_order"
+  filaments: { type: string; color: string; grams: number }[]
+  minutes: number
+  printerId: number
+  packaging: { skuId: number; quantity: number }[]
+  handlingMinutes: number
+}): Promise<PricePreview> {
+  const { supabase, accessToken } = await requireSession()
+  const { data, error } = await supabase.functions.invoke("pricing", {
+    body: { action: "preview", ...input },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível calcular o preço.") }
+  if (!data || typeof data !== "object") return { error: "Não foi possível calcular o preço." }
+  const suggestedCents = (data as { suggestedCents?: unknown }).suggestedCents
+  const memory = previewMemory((data as { memory?: unknown }).memory)
+  if (typeof suggestedCents !== "number" || !Number.isSafeInteger(suggestedCents) || !memory) {
+    return { error: "Não foi possível calcular o preço." }
+  }
+  return { suggested: formatCents(suggestedCents), memory }
 }

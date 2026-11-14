@@ -1854,6 +1854,69 @@ export function panelFigures(input: {
   }
 }
 
+export const looseExpenseCategories = ["rent", "electricity", "internet", "maintenance", "marketing"] as const
+
+export type LooseExpenseCategory = (typeof looseExpenseCategories)[number]
+
+const looseExpenseNotes: Record<LooseExpenseCategory, string> = {
+  rent: "Aluguel",
+  electricity: "Luz da loja",
+  internet: "Internet",
+  maintenance: "Manutenção",
+  marketing: "Marketing",
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split("-").map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+export function recordLooseExpense(input: {
+  amountCents: number
+  occurredOn: string
+  category: string
+}):
+  | { ok: true; amountCents: number; occurredOn: string; category: LooseExpenseCategory; note: string }
+  | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
+    return { ok: false, message: "Informe o valor do gasto." }
+  }
+  if (!isCalendarDate(input.occurredOn)) return { ok: false, message: "Informe a data do gasto." }
+  if (input.category === "filament" || input.category === "supply") {
+    return { ok: false, message: "Compra de material entra pelo estoque." }
+  }
+  if (!looseExpenseCategories.includes(input.category as LooseExpenseCategory)) {
+    return { ok: false, message: "Escolha a categoria do gasto." }
+  }
+  const category = input.category as LooseExpenseCategory
+  return {
+    ok: true,
+    amountCents: input.amountCents,
+    occurredOn: input.occurredOn,
+    category,
+    note: looseExpenseNotes[category],
+  }
+}
+
+export function periodExpenseBuckets(rows: readonly { category: string; on: string; amountCents: number }[]): {
+  filamentPurchases: PanelMoney[]
+  supplyPurchases: PanelMoney[]
+  looseExpenses: PanelMoney[]
+} {
+  const filamentPurchases: PanelMoney[] = []
+  const supplyPurchases: PanelMoney[] = []
+  const looseExpenses: PanelMoney[] = []
+  for (const row of rows) {
+    const item = { on: row.on, amountCents: row.amountCents }
+    if (row.category === "filament") filamentPurchases.push(item)
+    else if (row.category === "supply") supplyPurchases.push(item)
+    else looseExpenses.push(item)
+  }
+  return { filamentPurchases, supplyPurchases, looseExpenses }
+}
+
 export type ShelfLevel = {
   name: string
   quantity: number
@@ -1949,10 +2012,7 @@ export function cancelOrderLine(input: {
   if (!line) return { ok: false, message: "Essa linha não está no pedido." }
   if (line.canceled) return { ok: false, message: "Essa linha já foi cancelada." }
 
-  if (line.takenFromShelf || line.productionStatus === "ready") {
-    if (line.availability !== "for_sale") {
-      return { ok: false, message: "Produto sob encomenda não tem prateleira." }
-    }
+  if (line.availability === "for_sale" && (line.takenFromShelf || line.productionStatus === "ready")) {
     const shelf = stock.shelves.find((item) => item.productId === line.productId)
     if (shelf) shelf.quantity += line.quantity
     else stock.shelves.push({ productId: line.productId, quantity: line.quantity })

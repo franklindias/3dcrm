@@ -35,6 +35,9 @@ const knownErrors = [
   "Confira a quantidade e o motivo.",
   "Não foi possível ajustar a prateleira.",
   "Não foi possível arquivar o produto.",
+  "Ajuste a prateleira antes de marcar o mínimo.",
+  "Informe o mínimo da prateleira.",
+  "Não foi possível marcar o mínimo.",
 ]
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate)
@@ -89,6 +92,12 @@ const productArchive = z.object({
   productId: z.number().int().positive(),
 })
 
+const shelfMinimum = z.object({
+  action: z.literal("set_shelf_minimum"),
+  productId: z.number().int().positive(),
+  minimum: z.number().int().nonnegative(),
+})
+
 const requestBody = z.union([
   filamentPurchase,
   filamentAdjustment,
@@ -96,6 +105,7 @@ const requestBody = z.union([
   skuAdjustment,
   skuMinimum,
   shelfAdjustment,
+  shelfMinimum,
   productArchive,
 ])
 
@@ -439,6 +449,21 @@ async function saveMinimum(
   return json({ ok: true })
 }
 
+async function saveShelfMinimum(
+  supabase: SupabaseClient,
+  command: { productId: number; minimum: number },
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("shelf_stock")
+    .update({ minimum: command.minimum })
+    .eq("product_id", command.productId)
+    .select("product_id")
+
+  if (error) return json({ error: "Não foi possível marcar o mínimo." }, 400)
+  if (!data || data.length === 0) return json({ error: "Ajuste a prateleira antes de marcar o mínimo." }, 400)
+  return json({ minimum: command.minimum })
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Confira tipo, cor, data, gramas e valor." }, 405)
 
@@ -475,6 +500,7 @@ Deno.serve(async (req) => {
     if (action === "adjust" && payload && typeof payload === "object" && "skuId" in payload) {
       return json({ ok: false, error: "invalid_body" })
     }
+    if (action === "set_shelf_minimum") return json({ error: "Informe o mínimo da prateleira." }, 400)
     if (action === "set_minimum") return json({ ok: false, error: "invalid_body" })
     const fallback = action === "adjust"
       ? "Confira tipo, cor, gramas e motivo."
@@ -483,13 +509,15 @@ Deno.serve(async (req) => {
   }
 
   try {
+    if (parsed.data.action === "set_shelf_minimum") return await saveShelfMinimum(supabase, parsed.data)
     if (parsed.data.action === "adjust_shelf") return await adjustShelfStock(supabase, parsed.data)
     if (parsed.data.action === "archive_product") return await archiveShelfProduct(supabase, parsed.data.productId)
     if ("grams" in parsed.data) return await buyFilament(supabase, parsed.data)
     if ("gramsDelta" in parsed.data) return await changeFilament(supabase, parsed.data)
     if ("name" in parsed.data) return await purchaseSupply(supabase, parsed.data)
     if ("reason" in parsed.data) return await adjustSupply(supabase, parsed.data)
-    return await saveMinimum(supabase, parsed.data)
+    if (parsed.data.action === "set_minimum") return await saveMinimum(supabase, parsed.data)
+    return json({ error: "Confira tipo, cor, data, gramas e valor." }, 400)
   } catch (error) {
     const message = error instanceof Error ? error.message : ""
     const status = knownErrors.some((item) => message.includes(item)) ? 400 : 500

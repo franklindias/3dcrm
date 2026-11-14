@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
+import { previewProductPrice, saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
 import type { Choice, FilamentDraft, MemoryLine, PackagingDraft, ProductFileItem } from "@/app/(loja)/produtos/read"
 
@@ -43,12 +43,70 @@ function Field({
   )
 }
 
+function wholeNumber(raw: string): number | null {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) return null
+  const value = Number(text)
+  return Number.isSafeInteger(value) ? value : null
+}
+
+function previewPayload(input: {
+  productId: number | null
+  name: string
+  availability: FormDefaults["availability"]
+  filaments: FilamentDraft[]
+  minutes: string
+  printerId: string
+  packaging: PackagingDraft[]
+  handlingMinutes: string
+}) {
+  const filaments = []
+  for (const line of input.filaments) {
+    const grams = wholeNumber(line.grams)
+    if (!line.type.trim() || !line.color.trim() || grams == null || grams <= 0) return null
+    filaments.push({ type: line.type.trim(), color: line.color.trim(), grams })
+  }
+  const minutes = wholeNumber(input.minutes)
+  const handlingMinutes = wholeNumber(input.handlingMinutes)
+  const printerId = Number(input.printerId)
+  if (minutes == null || handlingMinutes == null || !Number.isInteger(printerId) || printerId <= 0) return null
+
+  const packaging = []
+  for (const line of input.packaging) {
+    if (!line.skuId.trim() && !line.quantity.trim()) continue
+    const quantity = wholeNumber(line.quantity)
+    const skuId = Number(line.skuId)
+    if (!Number.isInteger(skuId) || skuId <= 0 || quantity == null || quantity <= 0) return null
+    packaging.push({ skuId, quantity })
+  }
+
+  return {
+    productId: input.productId,
+    name: input.name.trim(),
+    availability: input.availability,
+    filaments,
+    minutes,
+    printerId,
+    packaging,
+    handlingMinutes,
+  }
+}
+
 export function ProductForm({ defaults }: { defaults: FormDefaults }) {
   const [state, action, pending] = useActionState<ProductFormState, FormData>(saveProduct, null)
   const [pendingAction, setPendingAction] = useState<"calcular" | "salvar" | null>(null)
   const [filaments, setFilaments] = useState(defaults.filaments)
   const [packaging, setPackaging] = useState(defaults.packaging)
+  const [minutes, setMinutes] = useState(defaults.minutes)
+  const [printerId, setPrinterId] = useState(defaults.printerId)
+  const [handlingMinutes, setHandlingMinutes] = useState(defaults.handlingMinutes)
+  const [suggested, setSuggested] = useState(defaults.suggested)
+  const [memory, setMemory] = useState(defaults.memory)
+  const [previewNote, setPreviewNote] = useState<string | null>(null)
   const errorRef = useRef<HTMLParagraphElement>(null)
+  const nameRef = useRef(defaults.name)
+  const previewStarted = useRef(false)
+  const previewTicket = useRef(0)
 
   useEffect(() => {
     if (state?.error) errorRef.current?.focus()
@@ -57,6 +115,38 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
   useEffect(() => {
     if (!pending) setPendingAction(null)
   }, [pending])
+
+  useEffect(() => {
+    if (!previewStarted.current) {
+      previewStarted.current = true
+      return
+    }
+    const payload = previewPayload({
+      productId: defaults.productId,
+      name: nameRef.current,
+      availability: defaults.availability,
+      filaments,
+      minutes,
+      printerId,
+      packaging,
+      handlingMinutes,
+    })
+    if (!payload) return
+    const timer = window.setTimeout(() => {
+      const ticket = ++previewTicket.current
+      void previewProductPrice(payload).then((result) => {
+        if (ticket !== previewTicket.current) return
+        if ("error" in result) {
+          setPreviewNote(result.error)
+          return
+        }
+        setPreviewNote(null)
+        setSuggested(result.suggested)
+        setMemory(result.memory)
+      })
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [defaults.availability, defaults.productId, filaments, handlingMinutes, minutes, packaging, printerId])
 
   function updateFilament(index: number, patch: Partial<FilamentDraft>) {
     setFilaments((current) => current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)))
@@ -100,6 +190,9 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               maxLength={120}
               defaultValue={defaults.name}
               spellCheck={false}
+              onChange={(event) => {
+                nameRef.current = event.target.value
+              }}
               aria-invalid={state?.error ? true : undefined}
               className="field"
             />
@@ -192,13 +285,21 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               name="minutos"
               required
               inputMode="numeric"
-              defaultValue={defaults.minutes}
+              value={minutes}
+              onChange={(event) => setMinutes(event.target.value)}
               className="field font-mono"
             />
           </Field>
 
           <Field id="impressora" label="Impressora">
-            <select id="impressora" name="impressora" required defaultValue={defaults.printerId} className="field">
+            <select
+              id="impressora"
+              name="impressora"
+              required
+              value={printerId}
+              onChange={(event) => setPrinterId(event.target.value)}
+              className="field"
+            >
               <option value="">Escolha a impressora</option>
               {defaults.printers.map((printer) => (
                 <option key={printer.id} value={printer.id}>
@@ -285,7 +386,8 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               name="manipulacao"
               required
               inputMode="numeric"
-              defaultValue={defaults.handlingMinutes}
+              value={handlingMinutes}
+              onChange={(event) => setHandlingMinutes(event.target.value)}
               className="field font-mono"
             />
           </Field>
@@ -320,18 +422,23 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
         <ProductFiles productId={defaults.productId} files={defaults.files} />
       </div>
 
-      <aside aria-label="Memória de cálculo" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
+      <aside aria-label="Memória de cálculo" aria-live="polite" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
           <h2 className="text-sm text-muted">Preço sugerido</h2>
-          {defaults.suggested ? (
+          {suggested ? (
             <p className="mt-2 font-serif text-[3rem] leading-[1.1] tracking-[-0.03em] text-ink min-[1280px]:text-[4.5rem]">
-              {defaults.suggested}
+              {suggested}
             </p>
           ) : (
             <p className="mt-3 text-base leading-relaxed text-muted">Calcule para ver o preço sugerido.</p>
           )}
-          {defaults.memory ? (
+          {previewNote ? (
+            <p role="status" className="mt-3 text-sm text-muted">
+              {previewNote}
+            </p>
+          ) : null}
+          {memory ? (
             <dl className="mt-6">
-              {defaults.memory.map((line) => (
+              {memory.map((line) => (
                 <div key={line.label} className="flex items-baseline justify-between gap-4 border-t border-line py-2 text-sm">
                   <dt className="text-muted">{line.label}</dt>
                   <dd className="font-mono text-ink">{line.amount}</dd>
@@ -349,7 +456,7 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               form="produto"
               inputMode="decimal"
               defaultValue={defaults.base}
-              disabled={defaults.suggested == null}
+              disabled={suggested == null}
               required={defaults.suggested != null}
               aria-describedby="preco-base-dica"
               className="field font-mono"

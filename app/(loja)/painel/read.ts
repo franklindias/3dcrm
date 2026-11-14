@@ -5,6 +5,7 @@ import {
   noPaymentYet,
   panelFigures,
   panelWindow,
+  periodExpenseBuckets,
   priceOrder,
   receivedCents,
   shelvesBelowMinimum,
@@ -283,9 +284,7 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
     })
   }
 
-  const filamentPurchases: { on: string; amountCents: number }[] = []
-  const supplyPurchases: { on: string; amountCents: number }[] = []
-  const looseExpenses: { on: string; amountCents: number }[] = []
+  const expenseRows: { category: string; on: string; amountCents: number }[] = []
   for (const row of (expensesResult.data ?? []) as {
     amount_cents: number | string
     category: string
@@ -295,11 +294,9 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
     if (amountCents == null || !/^\d{4}-\d{2}-\d{2}$/.test(row.occurred_on)) {
       return { ...failed, queueError: production.error }
     }
-    const item = { on: row.occurred_on, amountCents }
-    if (row.category === "filament") filamentPurchases.push(item)
-    else if (row.category === "supply") supplyPurchases.push(item)
-    else looseExpenses.push(item)
+    expenseRows.push({ category: row.category, on: row.occurred_on, amountCents })
   }
+  const { filamentPurchases, supplyPurchases, looseExpenses } = periodExpenseBuckets(expenseRows)
 
   const people: { id: number; name: string; day: number; month: number }[] = []
   for (const row of (customersResult.data ?? []) as {

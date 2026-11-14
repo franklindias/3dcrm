@@ -79,15 +79,12 @@ export async function setShelfMinimumAction(
     return { error: "Informe o mínimo da prateleira." }
   }
 
-  const { supabase } = await requireSession()
-  const { data, error } = await supabase
-    .from("shelf_stock")
-    .update({ minimum })
-    .eq("product_id", productId)
-    .select("product_id")
-
-  if (error) return { error: "Não foi possível marcar o mínimo." }
-  if (!data || data.length === 0) return { error: "Ajuste a prateleira antes de marcar o mínimo." }
+  const { supabase, accessToken } = await requireSession()
+  const { error } = await supabase.functions.invoke("inventory", {
+    body: { action: "set_shelf_minimum", productId, minimum },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível marcar o mínimo.") }
 
   revalidatePath(`/produtos/${productId}`)
   revalidatePath("/painel")
