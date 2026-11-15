@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { readFlow, type FlowOrder, type FlowPiece, type FlowQuote } from "@/app/(loja)/fluxo/read"
 import { Card } from "@/components/card"
 import { formatCents } from "@/lib/money"
@@ -140,7 +141,7 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
   return (
     <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto" aria-label="Etapas do pedido">
       {columns.map((column) => {
-        const items = sortCards(column, cards.filter((card) => card.column === column.id))
+        const items = sortCards(column.id, cards.filter((card) => card.column === column.id))
         return (
           <section
             key={column.id}
@@ -159,7 +160,7 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
               <ul className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>li]:shrink-0">
                 {items.map((card) => (
                   <li key={`${card.column}-${card.id}`}>
-                    <a
+                    <Link
                       href={card.href}
                       className="job-ticket block px-3 py-3"
                       data-urgency={card.urgency === "late" || card.urgency === "risk" ? card.urgency : undefined}
@@ -173,7 +174,7 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
                       <span className="mt-0.5 block truncate text-[12px] leading-4 text-muted">{card.customerName}</span>
                       <span className="mt-2 block truncate text-[13px] leading-5 text-ink">{card.pieces}</span>
                       <Due card={card} />
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>

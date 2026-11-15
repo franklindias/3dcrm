@@ -65,6 +65,7 @@ type QuoteRow = {
   discount_bps: number | string | null
   customers: unknown
   quote_items: {
+    position: number
     quantity: number | string
     unit_price_cents: number | string
     products: unknown
@@ -80,6 +81,7 @@ type OrderRow = {
   discount_bps: number | string | null
   customers: unknown
   order_items: {
+    position: number
     quantity: number | string
     unit_price_cents: number | string
     taken_from_shelf: boolean
@@ -93,7 +95,7 @@ type OrderRow = {
 function quoteFrom(row: QuoteRow): FlowQuote | null {
   const id = asInt(row.id)
   if (id == null) return null
-  const items = row.quote_items ?? []
+  const items = [...(row.quote_items ?? [])].sort((left, right) => left.position - right.position)
   const lines = items.flatMap((item) => {
     const unitPriceCents = asInt(item.unit_price_cents)
     const part = piece(embeddedName(item.products, "Peça"), item.quantity)
@@ -103,8 +105,8 @@ function quoteFrom(row: QuoteRow): FlowQuote | null {
   const discountKind = row.discount_kind === "percent" ? "percent" : "reais"
   const priced = priceOrder({
     lines,
-    reaisCents: discountKind === "reais" ? asInt(row.discount_cents) : null,
-    basisPoints: discountKind === "percent" ? asInt(row.discount_bps) : null,
+    reaisCents: discountKind === "reais" ? asInt(row.discount_cents) ?? 0 : null,
+    basisPoints: discountKind === "percent" ? asInt(row.discount_bps) ?? 0 : null,
   })
   if (!priced.ok) return null
   return {
@@ -124,7 +126,7 @@ function orderFrom(row: OrderRow): FlowOrder | null {
   const id = asInt(row.id)
   const status = orderStatus(row.status)
   if (id == null || status == null) return null
-  const items = row.order_items ?? []
+  const items = [...(row.order_items ?? [])].sort((left, right) => left.position - right.position)
   const lines = items.flatMap((item) => {
     const unitPriceCents = asInt(item.unit_price_cents)
     const stored = typeof item.product_name === "string" && item.product_name.trim()
@@ -143,8 +145,8 @@ function orderFrom(row: OrderRow): FlowOrder | null {
   const discountKind = row.discount_kind === "percent" ? "percent" : "reais"
   const priced = priceOrder({
     lines: lines.filter((line) => !line.canceled),
-    reaisCents: discountKind === "reais" ? asInt(row.discount_cents) : null,
-    basisPoints: discountKind === "percent" ? asInt(row.discount_bps) : null,
+    reaisCents: discountKind === "reais" ? asInt(row.discount_cents) ?? 0 : null,
+    basisPoints: discountKind === "percent" ? asInt(row.discount_bps) ?? 0 : null,
   })
   if (!priced.ok) return null
   return {
