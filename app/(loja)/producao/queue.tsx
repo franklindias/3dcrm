@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useActionState, useFormStatus, useMemo, useState, type ReactNode } from "react"
+import { useActionState, useMemo, useState, type ReactNode } from "react"
 import { DockItem } from "@/app/(loja)/pedidos/order-action-bar"
 import { formatPrintMinutes, printUrgency, urgencyRankOf, type PrintUrgency } from "@/app/(loja)/producao/priority"
 import { lineActionHref, productionHref, type ProductionFocus, type ProductionRouteParams, type ProductionTab } from "@/app/(loja)/producao/query"
@@ -238,7 +238,7 @@ export function SendOrderLines({
   returnTo: string
   dock?: boolean
 }) {
-  const [state, action] = useActionState<ProductionFormState, FormData>(sendLinesToQueue, null)
+  const [state, action, pending] = useActionState<ProductionFormState, FormData>(sendLinesToQueue, null)
   if (lineIds.length === 0) return null
 
   return (
@@ -248,13 +248,12 @@ export function SendOrderLines({
         <input key={id} type="hidden" name="line_id" value={id} />
       ))}
       <FormError error={state?.error} />
-      <SendLinesButton dock={dock} />
+      <SendLinesButton dock={dock} pending={pending} />
     </form>
   )
 }
 
-function SendLinesButton({ dock }: { dock: boolean }) {
-  const { pending } = useFormStatus()
+function SendLinesButton({ dock, pending }: { dock: boolean; pending: boolean }) {
   const button = (
     <button
       type="submit"
