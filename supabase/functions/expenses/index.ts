@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0"
 import { z } from "npm:zod@3.25.76"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 import { recordLooseExpense } from "../_shared/domain.ts"
 
 const knownErrors = [
@@ -18,7 +19,7 @@ const requestBody = z.object({
 })
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
 function publicMessage(message: string): string {
@@ -39,6 +40,8 @@ function publishableKey(): string | null {
 }
 
 Deno.serve(async (req) => {
+  const options = preflight(req)
+  if (options) return options
   if (req.method !== "POST") return json({ error: "Não foi possível lançar o gasto." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""

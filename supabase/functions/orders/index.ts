@@ -7,6 +7,7 @@ import {
   customersForNewSale,
   deliverOrder,
   draftOrder,
+  promisedDeliveryDate,
   prepareCustomer,
   priceOrder,
   recordPayment,
@@ -24,6 +25,7 @@ import {
   type ShelfAvailability,
   type ShelfLine,
 } from "../_shared/domain.ts"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 
 const knownErrors = [
   "Entre de novo para salvar o pedido.",
@@ -44,6 +46,8 @@ const knownErrors = [
   "Esse pedido já está confirmado.",
   "Não foi possível confirmar o pedido.",
   "Não foi possível salvar o pedido.",
+  "Informe a data prevista de entrega.",
+  "Não foi possível salvar a data prevista de entrega.",
   "O rascunho não recebe pagamento.",
   "Escolha pix, dinheiro ou cartão.",
   "Informe o valor do pagamento.",
@@ -109,6 +113,7 @@ const requestBody = z.union([
     lines: z.array(lineSchema).min(1).max(40),
     reaisCents: z.number().int().nonnegative().nullable(),
     basisPoints: z.number().int().nonnegative().nullable(),
+    promisedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   }),
   z.object({
     action: z.literal("confirm"),
@@ -189,7 +194,7 @@ type QuoteItemRow = {
 }
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
 function publicMessage(message: string, fallback = "Não foi possível salvar o pedido."): string {
@@ -381,6 +386,11 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
   })
   if (!decision.ok) throw new Error(decision.message)
 
+  const promised = promisedDeliveryDate(command.promisedOn ?? "")
+  if (!promised.ok || promised.date !== command.promisedOn) {
+    throw new Error("Informe a data prevista de entrega.")
+  }
+
   const discount = decision.order.discount
   const { data, error } = await supabase.rpc("save_order", {
     p_order_id: command.orderId,
@@ -396,6 +406,11 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
   })
 
   if (error) throw new Error(error.message)
+  const saved = data as { orderId?: number | string } | null
+  const savedId = saved?.orderId == null ? null : Number(saved.orderId)
+  if (!Number.isInteger(savedId) || (savedId ?? 0) <= 0) throw new Error("Não foi possível salvar o pedido.")
+  const dated = await supabase.from("orders").update({ promised_on: promised.date }).eq("id", savedId)
+  if (dated.error) throw new Error("Não foi possível salvar a data prevista de entrega.")
   return json(data)
 }
 
@@ -866,6 +881,8 @@ function failureFallback(action: string): string {
 }
 
 Deno.serve(async (req) => {
+  const options = preflight(req)
+  if (options) return options
   if (req.method !== "POST") return json({ error: "Não foi possível salvar o pedido." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""

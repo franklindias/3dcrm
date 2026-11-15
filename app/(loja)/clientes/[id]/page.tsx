@@ -1,6 +1,6 @@
-import type { Metadata } from "next"
 import Link from "next/link"
-import { notFound, redirect } from "next/navigation"
+import { Navigate } from "react-router"
+import { notFound } from "next/navigation"
 import { archiveCustomer } from "@/app/(loja)/clientes/actions"
 import { CustomerForm } from "@/app/(loja)/clientes/customer-form"
 import { formatBirthday } from "@/app/(loja)/clientes/months"
@@ -8,13 +8,12 @@ import { readCustomer, readCustomerOrders, type CustomerOrder } from "@/app/(loj
 import { Drawer } from "@/components/drawer"
 import { InertWhenDrawer } from "@/components/drawer-lock"
 import { RowMenu } from "@/components/row-menu"
-import { Tabs } from "@/components/tabs"
+import { Card } from "@/components/card"
+import { PageHeader } from "@/components/page-header"
+import { SegmentedControl } from "@/components/segmented-control"
+import { StatusChip } from "@/components/status-chip"
 import { formatConfirmedAt } from "@/app/(loja)/pedidos/read"
-
-type PageProps = {
-  params: Promise<{ id: string }>
-  searchParams: Promise<{ aviso?: string; aba?: string; editar?: string }>
-}
+import { onlyStrings, pageTitle, usePageBody, useRouteParam, useRouteSearch } from "@/lib/page"
 
 const statusLabel: Record<CustomerOrder["status"], string> = {
   draft: "Rascunho",
@@ -24,17 +23,23 @@ const statusLabel: Record<CustomerOrder["status"], string> = {
   delivered: "Entregue",
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params
-  const read = await readCustomer(id)
-  return { title: read.customer?.name ?? "Cliente" }
+export default function Page() {
+  const id = useRouteParam("id")
+  const searchParams = useRouteSearch()
+  const { aviso, aba, editar } = onlyStrings(searchParams)
+  const body = usePageBody(() => renderPage(id, searchParams), [id, searchParams])
+  if (aba !== "dados" && aba !== "pedidos" && id) {
+    const next = new URLSearchParams()
+    next.set("aba", "dados")
+    if (aviso) next.set("aviso", aviso)
+    if (editar === "1") next.set("editar", "1")
+    return <Navigate replace to={`/clientes/${id}?${next.toString()}`} />
+  }
+  return body
 }
 
-export const dynamic = "force-dynamic"
-
-export default async function Page({ params, searchParams }: PageProps) {
-  const { id } = await params
-  const { aviso, aba, editar } = await searchParams
+async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
+  const { aviso, aba, editar } = onlyStrings(raw)
   const read = await readCustomer(id)
   if (read.error) {
     return (
@@ -49,14 +54,8 @@ export default async function Page({ params, searchParams }: PageProps) {
   if (!read.customer) notFound()
 
   const customer = read.customer
-  if (aba !== "dados" && aba !== "pedidos") {
-    const next = new URLSearchParams()
-    next.set("aba", "dados")
-    if (aviso) next.set("aviso", aviso)
-    if (editar === "1") next.set("editar", "1")
-    redirect(`/clientes/${customer.id}?${next.toString()}`)
-  }
-  const tab = aba
+  pageTitle(customer.name)
+  const tab = aba === "pedidos" ? "pedidos" : "dados"
   const orders = tab === "pedidos" ? await readCustomerOrders(customer.id) : null
   const recordHref = `/clientes/${customer.id}?aba=${tab}`
   const editing = editar === "1"
@@ -65,17 +64,33 @@ export default async function Page({ params, searchParams }: PageProps) {
     <>
       <InertWhenDrawer>
         <article className="enter">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <Link
-                href={customer.archived ? "/clientes?aba=arquivados" : "/clientes"}
-                className="text-sm text-ink underline decoration-line underline-offset-4"
-              >
-                Voltar aos clientes
-              </Link>
-              <h1 className="mt-4 text-xl font-medium leading-snug text-balance text-ink">{customer.name}</h1>
-            </div>
-            <div className="flex items-center gap-2">
+          <p className="mb-4">
+            <Link
+              href={customer.archived ? "/clientes?aba=arquivados" : "/clientes"}
+              className="text-sm text-ink underline decoration-line underline-offset-4"
+            >
+              Voltar aos clientes
+            </Link>
+          </p>
+          <PageHeader
+            title={
+              <span className="inline-flex flex-wrap items-center gap-3">
+                {customer.name}
+                {customer.archived ? <StatusChip tone="draft">Arquivado</StatusChip> : null}
+              </span>
+            }
+            filters={
+              <SegmentedControl
+                ariaLabel="Ficha do cliente"
+                activeId={tab}
+                options={[
+                  { id: "dados", label: "Dados", href: `/clientes/${customer.id}?aba=dados` },
+                  { id: "pedidos", label: "Pedidos", href: `/clientes/${customer.id}?aba=pedidos` },
+                ]}
+              />
+            }
+            actions={
+              <div className="flex items-center gap-2">
               <Link
                 href={`/clientes/${customer.id}?aba=${tab}&editar=1`}
                 className="inline-flex h-11 items-center rounded-[6px] border border-line px-4 text-sm text-ink"
@@ -101,43 +116,38 @@ export default async function Page({ params, searchParams }: PageProps) {
                   ]}
                 />
               )}
-            </div>
-          </div>
+              </div>
+            }
+          />
           {aviso === "arquivado" ? (
             <p role="status" className="mt-4 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
               Cliente arquivado
             </p>
           ) : null}
           {customer.archived ? (
-            <p className="mt-4 rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">
+            <p className="mb-4 rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">
               Cliente arquivado. Ele fica fora da venda nova.
             </p>
           ) : null}
-          <div className="mt-6">
-            <Tabs
-              label="Ficha do cliente"
-              activeId={tab}
-              tabs={[
-                { id: "dados", label: "Dados", href: `/clientes/${customer.id}?aba=dados` },
-                { id: "pedidos", label: "Pedidos", href: `/clientes/${customer.id}?aba=pedidos` },
-              ]}
-            />
-          </div>
           {tab === "dados" ? (
-            <dl className="mt-6 border-t border-line text-sm">
-              <div className="grid grid-cols-[8rem_1fr] gap-4 border-b border-line py-3">
-                <dt className="text-muted">Telefone</dt>
-                <dd className="text-ink">{customer.phone}</dd>
-              </div>
-              <div className="grid grid-cols-[8rem_1fr] gap-4 border-b border-line py-3">
-                <dt className="text-muted">Aniversário</dt>
-                <dd className="text-ink">{formatBirthday(customer.birthday)}</dd>
-              </div>
-            </dl>
+            <Card className="mt-4">
+              <dl className="text-sm">
+                <div className="grid grid-cols-[8rem_1fr] gap-4 border-b border-line py-3">
+                  <dt className="text-muted">Telefone</dt>
+                  <dd className="text-ink">{customer.phone}</dd>
+                </div>
+                <div className="grid grid-cols-[8rem_1fr] gap-4 py-3">
+                  <dt className="text-muted">Aniversário</dt>
+                  <dd className="text-ink">{formatBirthday(customer.birthday)}</dd>
+                </div>
+              </dl>
+            </Card>
           ) : orders?.error ? (
-            <p role="alert" className="mt-6 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-              {orders.error}
-            </p>
+            <Card className="mt-4">
+              <p role="alert" className="text-sm text-failure">
+                {orders.error}
+              </p>
+            </Card>
           ) : (
             <Orders orders={orders?.orders ?? []} sale={orders?.sale ?? null} />
           )}
@@ -164,7 +174,7 @@ function Orders({
   sale: { id: string; confirmedOn: string } | null
 }) {
   return (
-    <div className="mt-6">
+    <Card className="mt-4">
       <h2 className="text-sm text-ink">Última venda</h2>
       <p className="mt-2 text-sm text-ink">
         {sale ? (
@@ -214,6 +224,6 @@ function Orders({
           </table>
         </div>
       )}
-    </div>
+    </Card>
   )
 }

@@ -3,7 +3,6 @@ import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import {
   noPaymentYet,
-  orderReady,
   suggestFilamentGrams,
   suggestPackaging,
   type ProductionStatus,
@@ -27,11 +26,20 @@ export type PendingLine = {
   productName: string
   quantity: number
   unitPriceCents: number
+  printMinutes: number
+  promisedOn: string | null
+  unpaidAlert: string | null
+  files: { id: number; name: string }[]
 }
 
 export type AttemptView = {
   printerLabel: string
   gramsLabel: string
+}
+
+export type OrderProgress = {
+  done: number
+  total: number
 }
 
 export type QueueLine = {
@@ -43,22 +51,21 @@ export type QueueLine = {
   quantity: number
   unitPriceCents: number | null
   status: ProductionStatus
+  printMinutes: number
+  promisedOn: string | null
   printerLabel: string | null
   grams: GramField[]
   packagingLabel: string
   attempts: AttemptView[]
   files: { id: number; name: string }[]
   unpaidAlert: string | null
+  orderProgress: OrderProgress | null
 }
 
 export type ShelfProduct = {
   id: number
   name: string
-}
-
-export type ReadyOrder = {
-  orderId: number
-  customerName: string
+  printMinutes: number
 }
 
 const readError = "Não foi possível abrir a fila. Atualize a página."
@@ -120,6 +127,7 @@ type ItemRow = {
 type OrderRow = {
   id: number | string
   customer_id: number | string
+  promised_on: string | null
   customers: unknown
 }
 
@@ -127,7 +135,6 @@ const failedRead = {
   pending: [] as PendingLine[],
   queue: [] as QueueLine[],
   printers: [] as PrinterOption[],
-  readyOrders: [] as ReadyOrder[],
   products: [] as ShelfProduct[],
   error: readError,
 }
@@ -136,14 +143,13 @@ export async function readProduction(): Promise<{
   pending: PendingLine[]
   queue: QueueLine[]
   printers: PrinterOption[]
-  readyOrders: ReadyOrder[]
   products: ShelfProduct[]
   error: string | null
 }> {
   const supabase = await createClient()
   const { data: orders, error: orderError } = await supabase
     .from("orders")
-    .select("id, customer_id, customers(name)")
+    .select("id, customer_id, promised_on, customers(name)")
     .eq("status", "confirmed")
 
   if (orderError) return failedRead
@@ -171,7 +177,7 @@ export async function readProduction(): Promise<{
       .order("id", { ascending: true }),
     supabase
       .from("products")
-      .select("id, name")
+      .select("id, name, print_minutes")
       .eq("availability", "for_sale")
       .is("archived_at", null)
       .order("name", { ascending: true }),
@@ -188,9 +194,10 @@ export async function readProduction(): Promise<{
     printer_id: number | string | null
   }[]
   const shelfProducts: ShelfProduct[] = []
-  for (const product of (shelfRows ?? []) as { id: number | string; name: string }[]) {
+  for (const product of (shelfRows ?? []) as { id: number | string; name: string; print_minutes: number | string }[]) {
     const id = asInt(product.id)
-    if (id != null && product.name.trim()) shelfProducts.push({ id, name: product.name })
+    const printMinutes = asInt(product.print_minutes) ?? 0
+    if (id != null && product.name.trim()) shelfProducts.push({ id, name: product.name, printMinutes })
   }
   const productIds = [...new Set([
     ...rows.flatMap((row) => {
@@ -223,7 +230,7 @@ export async function readProduction(): Promise<{
   ] = await Promise.all([
     productIds.length === 0
       ? Promise.resolve({ data: [], error: null })
-      : supabase.from("products").select("id, name").in("id", productIds),
+      : supabase.from("products").select("id, name, print_minutes").in("id", productIds),
     productIds.length === 0
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("product_filaments").select("product_id, type, color, grams, position").in("product_id", productIds),
@@ -260,15 +267,21 @@ export async function readProduction(): Promise<{
   if (skuError) return failedRead
 
   const customerByOrder = new Map<number, string>()
+  const promisedByOrder = new Map<number, string | null>()
   for (const order of orderRows) {
     const id = asInt(order.id)
     if (id == null) continue
     customerByOrder.set(id, embeddedName(order.customers) || "Cliente")
+    const promised = /^(\d{4}-\d{2}-\d{2})/.exec(order.promised_on ?? "")
+    promisedByOrder.set(id, promised ? promised[1] : null)
   }
   const productName = new Map<number, string>()
-  for (const product of (products ?? []) as { id: number | string; name: string }[]) {
+  const minutesByProduct = new Map<number, number>()
+  for (const product of (products ?? []) as { id: number | string; name: string; print_minutes: number | string }[]) {
     const id = asInt(product.id)
-    if (id != null) productName.set(id, product.name)
+    if (id == null) continue
+    productName.set(id, product.name)
+    minutesByProduct.set(id, asInt(product.print_minutes) ?? 0)
   }
   const printerById = new Map<number, { watts: number; purchase_price_centavos: number }>()
   const printerOptions: PrinterOption[] = []
@@ -378,8 +391,24 @@ export async function readProduction(): Promise<{
 
     const customerName = customerByOrder.get(orderId) ?? "Cliente"
     const name = productName.get(productId) ?? "Peça"
+    const printMinutes = Math.max(0, (minutesByProduct.get(productId) ?? 0) * quantity)
+    const promisedOn = promisedByOrder.get(orderId) ?? null
     if (!row.sent_to_queue && !row.taken_from_shelf) {
-      pending.push({ id, orderId, customerName, productName: name, quantity, unitPriceCents })
+      pending.push({
+        id,
+        orderId,
+        customerName,
+        productName: name,
+        quantity,
+        unitPriceCents,
+        printMinutes,
+        promisedOn,
+        unpaidAlert: noPaymentYet({
+          lines: linesByOrder.get(orderId) ?? [],
+          payments: paymentsByOrder.get(orderId) ?? [],
+        }),
+        files: fileLinks.links[String(productId)] ?? [],
+      })
       continue
     }
     if (!row.sent_to_queue || row.production_status == null) continue
@@ -389,6 +418,11 @@ export async function readProduction(): Promise<{
     const grams = suggestFilamentGrams(recipe, quantity)
     const needs = suggestPackaging(packs, quantity)
     const printerId = asInt(row.printer_id)
+    const orderLines = linesByOrder.get(orderId) ?? []
+    const orderProgress = {
+      done: orderLines.filter((item) => item.takenFromShelf || item.status === "ready").length,
+      total: orderLines.length,
+    }
     queue.push({
       id,
       kind: "order",
@@ -398,15 +432,18 @@ export async function readProduction(): Promise<{
       quantity,
       unitPriceCents,
       status: row.production_status,
+      printMinutes,
+      promisedOn,
       printerLabel: printerId == null ? null : printerLabel(printerById.get(printerId)),
       grams,
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByLine.get(id) ?? [],
       files: fileLinks.links[String(productId)] ?? [],
       unpaidAlert: noPaymentYet({
-        lines: linesByOrder.get(orderId) ?? [],
+        lines: orderLines,
         payments: paymentsByOrder.get(orderId) ?? [],
       }),
+      orderProgress,
     })
   }
 
@@ -429,12 +466,15 @@ export async function readProduction(): Promise<{
       quantity,
       unitPriceCents: null,
       status: row.production_status,
+      printMinutes: Math.max(0, (minutesByProduct.get(productId) ?? 0) * quantity),
+      promisedOn: null,
       printerLabel: printerId == null ? null : printerLabel(printerById.get(printerId)),
       grams,
       packagingLabel: needs.map((item) => `${item.quantity} ${skuName.get(Number(item.skuId)) ?? "embalagem"}`).join(", "),
       attempts: attemptsByReplenishment.get(id) ?? [],
       files: fileLinks.links[String(productId)] ?? [],
       unpaidAlert: null,
+      orderProgress: null,
     })
   }
 
@@ -445,12 +485,5 @@ export async function readProduction(): Promise<{
     || left.id - right.id
   )
 
-  const readyOrders: ReadyOrder[] = []
-  for (const [orderId, lines] of linesByOrder) {
-    if (!orderReady(lines)) continue
-    readyOrders.push({ orderId, customerName: customerByOrder.get(orderId) ?? "Cliente" })
-  }
-  readyOrders.sort((left, right) => left.orderId - right.orderId)
-
-  return { pending, queue, printers: printerOptions, readyOrders, products: shelfProducts, error: null }
+  return { pending, queue, printers: printerOptions, products: shelfProducts, error: null }
 }

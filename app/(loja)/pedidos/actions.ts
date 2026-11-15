@@ -1,9 +1,8 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { prepareCustomer, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
+import { prepareCustomer, promisedDeliveryDate, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 import { parsePercentToBasisPoints, parseReaisToCents, parseSignedReaisToCents } from "@/lib/money"
 
@@ -99,7 +98,7 @@ function readId(data: unknown, key: "orderId" | "customerId"): number | null {
   return id
 }
 
-export async function saveOrder(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
+export const saveOrder = clientAction(async function saveOrder(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
   const acao = String(formData.get("acao") ?? "salvar")
   if (acao !== "salvar" && acao !== "confirmar") return { error: "Não foi possível salvar o pedido." }
 
@@ -148,6 +147,9 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
     return { error: "Use um desconto só, em reais ou em porcentagem." }
   }
 
+  const promised = promisedDeliveryDate(String(formData.get("promised_on") ?? ""))
+  if (!promised.ok) return { error: promised.message }
+
   const { supabase, accessToken } = await requireSession()
   const headers = { Authorization: `Bearer ${accessToken}` }
   const { data, error } = await supabase.functions.invoke("orders", {
@@ -159,6 +161,7 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
       lines,
       reaisCents,
       basisPoints,
+      promisedOn: promised.date,
     },
     headers,
   })
@@ -167,6 +170,7 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
   const savedId = readId(data, "orderId")
   const savedCustomerId = readId(data, "customerId") ?? customerId
   if (savedId == null) return { error: "Não foi possível salvar o pedido." }
+  const backToList = formData.get("voltar") === "lista"
 
   if (acao === "confirmar") {
     const confirmed = await supabase.functions.invoke("orders", {
@@ -177,17 +181,18 @@ export async function saveOrder(_state: OrderFormState, formData: FormData): Pro
       revalidatePath("/pedidos")
       revalidatePath(`/pedidos/${savedId}`)
       if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
-      redirect(`/pedidos/${savedId}?erro=confirmar`)
+      redirect(backToList ? `/pedidos?pedido=${savedId}&aviso=falha` : `/pedidos/${savedId}?erro=confirmar`)
     }
   }
 
   revalidatePath("/pedidos")
   revalidatePath(`/pedidos/${savedId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
-  redirect(`/pedidos/${savedId}?aviso=${acao === "confirmar" ? "confirmado" : "salvo"}`)
-}
+  const notice = acao === "confirmar" ? "confirmado" : "salvo"
+  redirect(backToList ? `/pedidos?pedido=${savedId}&aviso=${notice}` : `/pedidos/${savedId}?aviso=${notice}`)
+})
 
-export async function launchPayment(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
+export const launchPayment = clientAction(async function launchPayment(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
   const orderRaw = String(formData.get("order_id") ?? "").trim()
   const orderId = Number(orderRaw)
   if (!Number.isInteger(orderId) || orderId <= 0) return { error: "Não foi possível lançar o pagamento." }
@@ -212,9 +217,9 @@ export async function launchPayment(_state: OrderFormState, formData: FormData):
   revalidatePath("/pedidos")
   revalidatePath(`/pedidos/${orderId}`)
   redirect(`/pedidos/${orderId}?aviso=lancado`)
-}
+})
 
-export async function takeFromShelf(formData: FormData): Promise<void> {
+export const takeFromShelf = clientAction(async function takeFromShelf(formData: FormData): Promise<void> {
   const orderId = Number(String(formData.get("order_id") ?? ""))
   const lineId = Number(String(formData.get("line_id") ?? ""))
   if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(lineId) || lineId <= 0) {
@@ -236,9 +241,9 @@ export async function takeFromShelf(formData: FormData): Promise<void> {
   revalidatePath("/produtos")
   const ready = data && typeof data === "object" && "status" in data && data.status === "ready"
   redirect(`/pedidos/${orderId}?aviso=${ready ? "pronto" : "atendida"}`)
-}
+})
 
-export async function deliverOrder(formData: FormData): Promise<void> {
+export const deliverOrder = clientAction(async function deliverOrder(formData: FormData): Promise<void> {
   const orderId = Number(String(formData.get("order_id") ?? ""))
   if (!Number.isInteger(orderId) || orderId <= 0) redirect("/pedidos")
 
@@ -255,9 +260,9 @@ export async function deliverOrder(formData: FormData): Promise<void> {
   revalidatePath("/pedidos")
   revalidatePath(`/pedidos/${orderId}`)
   redirect(`/pedidos/${orderId}?aviso=entregue`)
-}
+})
 
-export async function cancelOrderLine(formData: FormData): Promise<void> {
+export const cancelOrderLine = clientAction(async function cancelOrderLine(formData: FormData): Promise<void> {
   const orderId = Number(String(formData.get("order_id") ?? ""))
   const lineId = Number(String(formData.get("line_id") ?? ""))
   if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(lineId) || lineId <= 0) {
@@ -279,4 +284,4 @@ export async function cancelOrderLine(formData: FormData): Promise<void> {
   revalidatePath("/producao")
   revalidatePath("/produtos")
   redirect(`/pedidos/${orderId}?aviso=cancelada`)
-}
+})

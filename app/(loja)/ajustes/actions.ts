@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { acceptPrinter } from "@/supabase/functions/_shared/domain"
@@ -8,7 +7,7 @@ import { parseRate, parseReaisToCentavos, parseWholeNumber } from "./money"
 
 export type FieldState = { error: string; field: string } | { saved: true } | null
 
-export async function saveShopSettings(_state: FieldState, formData: FormData): Promise<FieldState> {
+export const saveShopSettings = clientAction(async function saveShopSettings(_state: FieldState, formData: FormData): Promise<FieldState> {
   const shop = await requireShop()
 
   const kwh = parseReaisToCentavos(readField(formData, "kwh"))
@@ -63,9 +62,9 @@ export async function saveShopSettings(_state: FieldState, formData: FormData): 
 
   revalidatePath("/ajustes")
   return { saved: true }
-}
+})
 
-export async function savePrinter(_state: FieldState, formData: FormData): Promise<FieldState> {
+export const savePrinter = clientAction(async function savePrinter(_state: FieldState, formData: FormData): Promise<FieldState> {
   const shop = await requireShop()
 
   const purchasePriceCentavos = parseReaisToCentavos(readField(formData, "purchase_price"))
@@ -100,8 +99,26 @@ export async function savePrinter(_state: FieldState, formData: FormData): Promi
   }
 
   revalidatePath("/ajustes")
+  const raw = String(formData.get("retorno") ?? "")
+  if (
+    raw.startsWith("/ajustes")
+    && !raw.startsWith("//")
+    && !raw.includes("\\")
+    && !raw.includes("://")
+    && !raw.includes("\n")
+  ) {
+    try {
+      const url = new URL(raw, "http://127.0.0.1")
+      if (url.pathname === "/ajustes") {
+        url.searchParams.set("aviso", "impressora")
+        redirect(`${url.pathname}?${url.searchParams.toString()}`)
+      }
+    } catch {
+      // segue com o estado salvo na própria página
+    }
+  }
   return { saved: true }
-}
+})
 
 async function requireShop() {
   const supabase = await createClient()

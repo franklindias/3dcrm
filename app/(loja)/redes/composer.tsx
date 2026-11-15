@@ -1,9 +1,8 @@
 "use client"
 
 import { useActionState, useState, type FormEvent } from "react"
-import { createBrowserClient } from "@supabase/ssr"
 import { publishPost, type ActionState } from "@/app/(loja)/redes/actions"
-import { publicSupabaseEnv } from "@/lib/supabase/env"
+import { createClient } from "@/lib/supabase/server"
 
 const maxBytes = 50 * 1024 * 1024
 
@@ -231,8 +230,7 @@ async function uploadMedia(file: File, mime: string): Promise<string | null> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "bin"
   const safeName = `midia.${extension}`
   const path = `${crypto.randomUUID()}/${safeName}`
-  const { url, key } = publicSupabaseEnv()
-  const supabase = createBrowserClient(url, key)
+  const supabase = await createClient()
   const { error } = await supabase.storage.from("social-media").upload(path, file, {
     contentType: mime,
     upsert: false,

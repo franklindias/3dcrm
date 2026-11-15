@@ -22,7 +22,7 @@ function Field({
   )
 }
 
-export function ExpenseForm({ today }: { today: string }) {
+export function ExpenseForm({ today, returnTo }: { today: string; returnTo: string }) {
   const [state, action, pending] = useActionState<ExpenseFormState, FormData>(recordExpense, null)
   const errorRef = useRef<HTMLParagraphElement>(null)
 
@@ -31,8 +31,8 @@ export function ExpenseForm({ today }: { today: string }) {
   }, [state])
 
   return (
-    <form action={action} className="mt-8 flex max-w-[720px] flex-col gap-4" autoComplete="off">
-      <h2 className="text-base text-ink">Lançar gasto</h2>
+    <form action={action} className="flex flex-col gap-4" autoComplete="off">
+      <input type="hidden" name="retorno" value={returnTo} />
       <Field id="gasto-valor" label="Valor">
         <input
           id="gasto-valor"

@@ -1,9 +1,4 @@
-import type { Metadata } from "next"
 import { LoginForm } from "@/app/entrar/login-form"
-
-export const metadata: Metadata = {
-  title: "Entrar",
-}
 
 export default function EntrarPage() {
   return (

@@ -1,33 +1,65 @@
 "use client"
 
 import {
+  ChartLine,
   ClipboardText,
+  Columns,
   Coins,
   Cube,
+  GearSix,
   Printer,
   Receipt,
   ShareNetwork,
-  SlidersHorizontal,
-  SquaresFour,
   Stack,
   Users,
   type Icon,
 } from "@phosphor-icons/react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { sections } from "@/lib/sections"
+import { mainSections, settingsSection } from "@/lib/sections"
 
-const icons: Record<(typeof sections)[number]["href"], Icon> = {
-  "/painel": SquaresFour,
-  "/produtos": Cube,
-  "/orcamentos": ClipboardText,
+const icons: Record<(typeof mainSections)[number]["href"], Icon> = {
+  "/painel": ChartLine,
+  "/fluxo": Columns,
   "/pedidos": Receipt,
+  "/orcamentos": ClipboardText,
   "/producao": Printer,
+  "/produtos": Cube,
   "/estoque": Stack,
   "/clientes": Users,
   "/gastos": Coins,
   "/redes": ShareNetwork,
-  "/ajustes": SlidersHorizontal,
+}
+
+function NavItem({
+  href,
+  label,
+  Icon,
+  active,
+  onNavigate,
+}: {
+  href: string
+  label: string
+  Icon: Icon
+  active: boolean
+  onNavigate: () => void
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        aria-current={active ? "page" : undefined}
+        onClick={onNavigate}
+        className={[
+          "mx-2 flex min-h-11 items-center gap-3 rounded-full px-3 text-sm hover:text-ink",
+          active ? "bg-nav-active text-ink font-medium" : "text-muted",
+        ].join(" ")}
+      >
+        <Icon size={20} weight="bold" aria-hidden="true" />
+        {label}
+      </Link>
+    </li>
+  )
 }
 
 export function Sidebar({
@@ -40,6 +72,9 @@ export function Sidebar({
   onNavigate: () => void
 }) {
   const pathname = usePathname()
+
+  const settingsActive =
+    pathname === settingsSection.href || pathname.startsWith(`${settingsSection.href}/`)
 
   return (
     <aside
@@ -56,28 +91,31 @@ export function Sidebar({
           3D CRM
         </Link>
       </div>
-      <nav id="secoes" aria-label="Seções" className="flex-1 overflow-y-auto py-2">
-        <ul>
-          {sections.map((section) => {
+      <nav id="secoes" aria-label="Seções" className="flex flex-1 flex-col overflow-y-auto py-2">
+        <ul className="flex-1">
+          {mainSections.map((section) => {
             const Icon = icons[section.href]
             const active = pathname === section.href || pathname.startsWith(`${section.href}/`)
             return (
-              <li key={section.href}>
-                <Link
-                  href={section.href}
-                  aria-current={active ? "page" : undefined}
-                  onClick={onNavigate}
-                  className={[
-                    "mx-2 flex min-h-11 items-center gap-3 rounded-[6px] px-2 text-sm hover:text-ink",
-                    active ? "bg-surface text-ink" : "text-muted",
-                  ].join(" ")}
-                >
-                  <Icon size={20} weight="bold" aria-hidden="true" />
-                  {section.label}
-                </Link>
-              </li>
+              <NavItem
+                key={section.href}
+                href={section.href}
+                label={section.label}
+                Icon={Icon}
+                active={active}
+                onNavigate={onNavigate}
+              />
             )
           })}
+        </ul>
+        <ul className="mt-auto border-t border-line pt-2">
+          <NavItem
+            href={settingsSection.href}
+            label={settingsSection.label}
+            Icon={GearSix}
+            active={settingsActive}
+            onNavigate={onNavigate}
+          />
         </ul>
       </nav>
     </aside>

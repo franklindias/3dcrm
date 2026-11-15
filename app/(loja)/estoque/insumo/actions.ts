@@ -1,6 +1,6 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { revalidatePath } from "next/cache"
+import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { reaisToCents } from "@/lib/money"
 
@@ -33,9 +33,19 @@ async function inventory(body: InventoryBody): Promise<InsumoFormState> {
   const { data: result, error } = await supabase.functions.invoke("inventory", { body })
   if (error || !result?.ok) return { error: message(result?.error) }
 
+  revalidatePath("/estoque")
   revalidatePath("/estoque/insumo")
   revalidatePath("/gastos")
   return null
+}
+
+function redirectAfterSave(formData: FormData, ok: "compra" | "ajuste" | "minimo") {
+  const returnTo = String(formData.get("return_to") ?? "").trim()
+  if (!returnTo.startsWith("/estoque")) return
+  const url = new URL(returnTo, "http://127.0.0.1")
+  url.searchParams.set("ok", ok)
+  url.searchParams.delete("gaveta")
+  redirect(`${url.pathname}?${url.searchParams.toString()}`)
 }
 
 function integerField(value: FormDataEntryValue | null): number | null {
@@ -44,7 +54,7 @@ function integerField(value: FormDataEntryValue | null): number | null {
   return Number(text)
 }
 
-export async function purchaseSkuAction(
+export const purchaseSkuAction = clientAction(async function purchaseSkuAction(
   _state: InsumoFormState,
   formData: FormData,
 ): Promise<InsumoFormState> {
@@ -67,10 +77,12 @@ export async function purchaseSkuAction(
     unitCostCents,
     occurredOn,
   })
-  return result ?? { notice: "Compra lançada" }
-}
+  if (result) return result
+  redirectAfterSave(formData, "compra")
+  return { notice: "Compra lançada" }
+})
 
-export async function adjustSkuAction(
+export const adjustSkuAction = clientAction(async function adjustSkuAction(
   _state: InsumoFormState,
   formData: FormData,
 ): Promise<InsumoFormState> {
@@ -83,10 +95,12 @@ export async function adjustSkuAction(
   if (reason === "") return { error: "O ajuste precisa de um motivo." }
 
   const result = await inventory({ action: "adjust", skuId, quantity, reason })
-  return result ?? { notice: "Quantidade ajustada" }
-}
+  if (result) return result
+  redirectAfterSave(formData, "ajuste")
+  return { notice: "Quantidade ajustada" }
+})
 
-export async function setSkuMinimumAction(
+export const setSkuMinimumAction = clientAction(async function setSkuMinimumAction(
   _state: InsumoFormState,
   formData: FormData,
 ): Promise<InsumoFormState> {
@@ -97,5 +111,7 @@ export async function setSkuMinimumAction(
   if (minimum === null) return { error: "Informe o mínimo inteiro." }
 
   const result = await inventory({ action: "set_minimum", skuId, minimum })
-  return result ?? { notice: "Mínimo salvo" }
-}
+  if (result) return result
+  redirectAfterSave(formData, "minimo")
+  return { notice: "Mínimo salvo" }
+})

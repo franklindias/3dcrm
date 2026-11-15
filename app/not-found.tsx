@@ -2,7 +2,7 @@ import Link from "next/link"
 
 export default function NotFound() {
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4">
+    <article className="enter max-w-md">
       <h1 className="text-xl font-medium leading-snug text-balance text-ink">
         Página não encontrada
       </h1>
@@ -10,6 +10,6 @@ export default function NotFound() {
       <Link href="/painel" className="btn-primary mt-8 inline-flex h-11 items-center justify-center px-4 text-sm">
         Ir para o painel
       </Link>
-    </main>
+    </article>
   )
 }

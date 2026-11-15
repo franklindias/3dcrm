@@ -1,16 +1,18 @@
 "use client"
 
-import { useActionState, useEffect, useRef, useState } from "react"
+import { RedirectSignal } from "@/lib/nav"
+import { useActionState, useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
 import { previewProductPrice, saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
-import type { Choice, FilamentDraft, MemoryLine, PackagingDraft, ProductFileItem } from "@/app/(loja)/produtos/read"
+import type { Choice, FilamentDraft, FilamentOption, MemoryLine, PackagingDraft, ProductFileItem } from "@/app/(loja)/produtos/read"
 
 type FormDefaults = {
   productId: number | null
   name: string
   availability: "for_sale" | "made_to_order"
   filaments: FilamentDraft[]
+  filamentOptions: FilamentOption[]
   minutes: string
   printerId: string
   packaging: PackagingDraft[]
@@ -34,12 +36,24 @@ function Field({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      <label htmlFor={id} className="text-sm text-ink">
+    <div className="flex min-w-0 flex-col gap-2">
+      <label htmlFor={id} className="text-[13px] text-ink">
         {label}
       </label>
       {children}
     </div>
+  )
+}
+
+function LineButton({ children, onClick }: { children: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-11 items-center justify-center self-start rounded-[6px] border border-line px-3 text-sm text-ink"
+    >
+      {children}
+    </button>
   )
 }
 
@@ -92,9 +106,20 @@ function previewPayload(input: {
   }
 }
 
-export function ProductForm({ defaults }: { defaults: FormDefaults }) {
+export type ProductFormSection = "composicao" | "preco" | "arquivos" | "all"
+
+export function ProductForm({
+  defaults,
+  section = "all",
+}: {
+  defaults: FormDefaults
+  section?: ProductFormSection
+}) {
+  const showComposition = section === "composicao" || section === "all"
+  const showPrice = section === "preco" || section === "all"
   const [state, action, pending] = useActionState<ProductFormState, FormData>(saveProduct, null)
   const [pendingAction, setPendingAction] = useState<"calcular" | "salvar" | null>(null)
+  const [availability, setAvailability] = useState(defaults.availability)
   const [filaments, setFilaments] = useState(defaults.filaments)
   const [packaging, setPackaging] = useState(defaults.packaging)
   const [minutes, setMinutes] = useState(defaults.minutes)
@@ -124,7 +149,7 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
     const payload = previewPayload({
       productId: defaults.productId,
       name: nameRef.current,
-      availability: defaults.availability,
+      availability,
       filaments,
       minutes,
       printerId,
@@ -134,19 +159,24 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
     if (!payload) return
     const timer = window.setTimeout(() => {
       const ticket = ++previewTicket.current
-      void previewProductPrice(payload).then((result) => {
-        if (ticket !== previewTicket.current) return
-        if ("error" in result) {
-          setPreviewNote(result.error)
-          return
-        }
-        setPreviewNote(null)
-        setSuggested(result.suggested)
-        setMemory(result.memory)
-      })
+      void previewProductPrice(payload)
+        .then((result) => {
+          if (ticket !== previewTicket.current) return
+          if ("error" in result) {
+            setPreviewNote(result.error)
+            return
+          }
+          setPreviewNote(null)
+          setSuggested(result.suggested)
+          setMemory(result.memory)
+        })
+        .catch((error: unknown) => {
+          if (error instanceof RedirectSignal || ticket !== previewTicket.current) return
+          setPreviewNote("Não foi possível calcular o preço.")
+        })
     }, 400)
     return () => window.clearTimeout(timer)
-  }, [defaults.availability, defaults.productId, filaments, handlingMinutes, minutes, packaging, printerId])
+  }, [availability, defaults.productId, filaments, handlingMinutes, minutes, packaging, printerId])
 
   function updateFilament(index: number, patch: Partial<FilamentDraft>) {
     setFilaments((current) => current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)))
@@ -156,21 +186,29 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
     setPackaging((current) => current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)))
   }
 
+  const formProps = {
+    id: "produto",
+    action,
+    autoComplete: "off" as const,
+    onSubmit: (event: FormEvent<HTMLFormElement>) => {
+      const submitter = (event.nativeEvent as SubmitEvent).submitter
+      if (submitter instanceof HTMLButtonElement && (submitter.value === "calcular" || submitter.value === "salvar")) {
+        setPendingAction(submitter.value)
+      }
+    },
+  }
+
   return (
-    <div className="mt-8 grid items-start gap-8 min-[1280px]:grid-cols-[minmax(0,720px)_minmax(18rem,1fr)]">
-      <div className="flex max-w-[720px] flex-col gap-8">
-        <form
-          id="produto"
-          action={action}
-          className="flex flex-col gap-8"
-          autoComplete="off"
-          onSubmit={(event) => {
-            const submitter = event.nativeEvent.submitter
-            if (submitter instanceof HTMLButtonElement && (submitter.value === "calcular" || submitter.value === "salvar")) {
-              setPendingAction(submitter.value)
-            }
-          }}
-        >
+    <>
+    <div
+      className={
+        showComposition && showPrice
+          ? "grid items-start gap-8 min-[1280px]:grid-cols-[minmax(0,720px)_minmax(18rem,1fr)]"
+          : "flex flex-col gap-8"
+      }
+    >
+      <div className={showComposition || state?.error ? "flex max-w-[720px] flex-col gap-8" : "hidden"}>
+        <form {...formProps} className="flex flex-col gap-8">
           {defaults.productId != null ? <input type="hidden" name="produto" value={defaults.productId} /> : null}
           {state?.error ? (
             <p
@@ -182,248 +220,283 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               {state.error}
             </p>
           ) : null}
-          <Field id="nome" label="Nome">
-            <input
-              id="nome"
-              name="nome"
-              required
-              maxLength={120}
-              defaultValue={defaults.name}
-              spellCheck={false}
-              onChange={(event) => {
-                nameRef.current = event.target.value
-              }}
-              aria-invalid={state?.error ? true : undefined}
-              className="field"
-            />
-          </Field>
+          {showComposition ? (
+            <>
+              <Field id="nome" label="Nome">
+                <input
+                  id="nome"
+                  name="nome"
+                  required
+                  maxLength={120}
+                  defaultValue={defaults.name}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    nameRef.current = event.target.value
+                  }}
+                  aria-invalid={state?.error ? true : undefined}
+                  className="field"
+                />
+              </Field>
 
-          <fieldset className="flex flex-col gap-3">
-            <legend className="text-sm text-ink">Disponibilidade</legend>
-            <label className="flex items-center gap-3 text-sm text-ink">
-              <input
-                type="radio"
-                name="disponibilidade"
-                value="for_sale"
-                defaultChecked={defaults.availability === "for_sale"}
-                className="size-4 accent-ink"
-              />
-              À venda
-            </label>
-            <label className="flex items-center gap-3 text-sm text-ink">
-              <input
-                type="radio"
-                name="disponibilidade"
-                value="made_to_order"
-                defaultChecked={defaults.availability === "made_to_order"}
-                className="size-4 accent-ink"
-              />
-              Sob encomenda
-            </label>
-          </fieldset>
+              <fieldset>
+                <legend id="disponibilidade-legenda" className="text-[13px] text-ink">
+                  Disponibilidade
+                </legend>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="disponibilidade-legenda"
+                  className="mt-2 inline-flex max-w-full flex-wrap gap-1 rounded-[10px] bg-canvas p-1"
+                >
+                  {(
+                    [
+                      ["for_sale", "À venda"],
+                      ["made_to_order", "Sob encomenda"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const selected = availability === value
+                    return (
+                      <label
+                        key={value}
+                        className={[
+                          "relative inline-flex min-h-9 cursor-pointer items-center rounded-[8px] px-3 text-sm",
+                          selected ? "bg-surface font-medium text-ink shadow-sm" : "text-muted",
+                        ].join(" ")}
+                      >
+                        <input
+                          type="radio"
+                          name="disponibilidade"
+                          value={value}
+                          checked={selected}
+                          onChange={() => setAvailability(value)}
+                          className="absolute inset-0 cursor-pointer opacity-0"
+                        />
+                        {label}
+                      </label>
+                    )
+                  })}
+                </div>
+              </fieldset>
 
-          <div className="flex flex-col gap-4">
-            <h2 className="text-base text-ink">Filamento</h2>
-            {filaments.map((line, index) => (
-              <div key={index} className="flex flex-col gap-3 border-t border-line pt-4">
-                <Field id={`filamento-tipo-${index}`} label="Tipo">
-                  <input
-                    id={`filamento-tipo-${index}`}
-                    name="filamento_tipo"
-                    required
-                    value={line.type}
-                    spellCheck={false}
-                    onChange={(event) => updateFilament(index, { type: event.target.value })}
-                    className="field"
-                  />
-                </Field>
-                <Field id={`filamento-cor-${index}`} label="Cor">
-                  <input
-                    id={`filamento-cor-${index}`}
-                    name="filamento_cor"
-                    required
-                    value={line.color}
-                    spellCheck={false}
-                    onChange={(event) => updateFilament(index, { color: event.target.value })}
-                    className="field"
-                  />
-                </Field>
-                <Field id={`filamento-gramas-${index}`} label="Gramas">
-                  <input
-                    id={`filamento-gramas-${index}`}
-                    name="filamento_gramas"
-                    required
-                    inputMode="numeric"
-                    value={line.grams}
-                    onChange={(event) => updateFilament(index, { grams: event.target.value })}
-                    className="field font-mono"
-                  />
-                </Field>
-                {filaments.length > 1 ? (
-                  <button
-                    type="button"
-                    className="inline-flex min-h-11 items-center self-start text-sm text-ink underline decoration-line underline-offset-4"
-                    onClick={() => setFilaments((current) => current.filter((_, lineIndex) => lineIndex !== index))}
-                  >
-                    Remover filamento
-                  </button>
+              <div className="flex flex-col gap-4 border-t border-line pt-6">
+                <h2 className="text-base text-ink">Filamento</h2>
+                {defaults.filamentOptions.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    Nenhum filamento cadastrado.{" "}
+                    <Link href="/estoque" className="text-ink underline decoration-line underline-offset-4">
+                      Registre a compra em Estoque
+                    </Link>
+                    .
+                  </p>
+                ) : (
+                  filaments.map((line, index) => (
+                    <div
+                      key={index}
+                      className="grid grid-cols-1 gap-3 border-t border-line pt-4 min-[720px]:grid-cols-[minmax(0,1fr)_8rem_auto] min-[720px]:items-end"
+                    >
+                      <Field id={`filamento-${index}`} label="Filamento">
+                        <select
+                          id={`filamento-${index}`}
+                          value={line.filamentId}
+                          required
+                          onChange={(event) => {
+                            const option = defaults.filamentOptions.find((item) => item.id === event.target.value)
+                            updateFilament(index, option
+                              ? { filamentId: option.id, type: option.type, color: option.color }
+                              : { filamentId: "", type: "", color: "" })
+                          }}
+                          className="field"
+                        >
+                          <option value="">Escolha</option>
+                          {defaults.filamentOptions.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <input type="hidden" name="filamento_tipo" value={line.type} />
+                      <input type="hidden" name="filamento_cor" value={line.color} />
+                      <Field id={`filamento-gramas-${index}`} label="Gramas">
+                        <input
+                          id={`filamento-gramas-${index}`}
+                          name="filamento_gramas"
+                          required
+                          inputMode="numeric"
+                          value={line.grams}
+                          onChange={(event) => updateFilament(index, { grams: event.target.value })}
+                          className="field font-mono tabular-nums"
+                        />
+                      </Field>
+                      {filaments.length > 1 ? (
+                        <LineButton onClick={() => setFilaments((current) => current.filter((_, lineIndex) => lineIndex !== index))}>
+                          Remover
+                        </LineButton>
+                      ) : (
+                        <span className="hidden min-[720px]:block" />
+                      )}
+                    </div>
+                  ))
+                )}
+                {defaults.filamentOptions.length > 0 ? (
+                  <LineButton onClick={() => setFilaments((current) => [...current, { filamentId: "", type: "", color: "", grams: "" }])}>
+                    Adicionar filamento
+                  </LineButton>
                 ) : null}
               </div>
-            ))}
-            <button
-              type="button"
-              className="inline-flex min-h-11 items-center self-start text-sm text-ink underline decoration-line underline-offset-4"
-              onClick={() => setFilaments((current) => [...current, { type: "", color: "", grams: "" }])}
-            >
-              Adicionar filamento
-            </button>
-          </div>
 
-          <Field id="minutos" label="Minutos de impressão">
-            <input
-              id="minutos"
-              name="minutos"
-              required
-              inputMode="numeric"
-              value={minutes}
-              onChange={(event) => setMinutes(event.target.value)}
-              className="field font-mono"
-            />
-          </Field>
-
-          <Field id="impressora" label="Impressora">
-            <select
-              id="impressora"
-              name="impressora"
-              required
-              value={printerId}
-              onChange={(event) => setPrinterId(event.target.value)}
-              className="field"
-            >
-              <option value="">Escolha a impressora</option>
-              {defaults.printers.map((printer) => (
-                <option key={printer.id} value={printer.id}>
-                  {printer.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {defaults.printers.length === 0 ? (
-            <p className="text-sm text-muted">
-              Nenhuma impressora ainda.{" "}
-              <Link href="/ajustes" className="text-ink underline decoration-line underline-offset-4">
-                Cadastre a máquina
-              </Link>{" "}
-              para calcular a depreciação.
-            </p>
-          ) : null}
-
-          <div className="flex flex-col gap-4">
-            <h2 className="text-base text-ink">Embalagem</h2>
-            {defaults.skus.length === 0 ? (
-              <p className="text-sm text-muted">
-                Nenhuma embalagem ainda.{" "}
-                <Link href="/estoque/insumo" className="text-ink underline decoration-line underline-offset-4">
-                  Lance a compra do insumo
-                </Link>{" "}
-                para incluir no preço.
-              </p>
-            ) : (
-              packaging.map((line, index) => (
-                <div key={index} className="flex flex-col gap-3 border-t border-line pt-4">
-                  <Field id={`embalagem-sku-${index}`} label="Insumo">
+              <div className="grid gap-4 border-t border-line pt-6 min-[720px]:grid-cols-2">
+                <Field id="minutos" label="Minutos de impressão">
+                  <input
+                    id="minutos"
+                    name="minutos"
+                    required
+                    inputMode="numeric"
+                    value={minutes}
+                    onChange={(event) => setMinutes(event.target.value)}
+                    className="field font-mono tabular-nums"
+                  />
+                </Field>
+                <Field id="manipulacao" label="Minutos de manipulação">
+                  <input
+                    id="manipulacao"
+                    name="manipulacao"
+                    required
+                    inputMode="numeric"
+                    value={handlingMinutes}
+                    onChange={(event) => setHandlingMinutes(event.target.value)}
+                    className="field font-mono tabular-nums"
+                  />
+                </Field>
+                <div className="min-[720px]:col-span-2">
+                  <Field id="impressora" label="Impressora">
                     <select
-                      id={`embalagem-sku-${index}`}
-                      name="embalagem_sku"
-                      value={line.skuId}
-                      onChange={(event) => updatePackaging(index, { skuId: event.target.value })}
+                      id="impressora"
+                      name="impressora"
+                      required
+                      value={printerId}
+                      onChange={(event) => setPrinterId(event.target.value)}
                       className="field"
                     >
-                      <option value="">Sem embalagem</option>
-                      {defaults.skus.map((sku) => (
-                        <option key={sku.id} value={sku.id}>
-                          {sku.label}
+                      <option value="">Escolha a impressora</option>
+                      {defaults.printers.map((printer) => (
+                        <option key={printer.id} value={printer.id}>
+                          {printer.label}
                         </option>
                       ))}
                     </select>
                   </Field>
-                  <Field id={`embalagem-quantidade-${index}`} label="Quantidade">
-                    <input
-                      id={`embalagem-quantidade-${index}`}
-                      name="embalagem_quantidade"
-                      inputMode="numeric"
-                      value={line.quantity}
-                      onChange={(event) => updatePackaging(index, { quantity: event.target.value })}
-                      className="field font-mono"
-                    />
-                  </Field>
-                  {packaging.length > 1 ? (
-                    <button
-                      type="button"
-                      className="inline-flex min-h-11 items-center self-start text-sm text-ink underline decoration-line underline-offset-4"
-                      onClick={() => setPackaging((current) => current.filter((_, lineIndex) => lineIndex !== index))}
-                    >
-                      Remover embalagem
-                    </button>
-                  ) : null}
                 </div>
-              ))
-            )}
-            {defaults.skus.length > 0 ? (
-              <button
-                type="button"
-                className="inline-flex min-h-11 items-center self-start text-sm text-ink underline decoration-line underline-offset-4"
-                onClick={() => setPackaging((current) => [...current, { skuId: "", quantity: "" }])}
-              >
-                Adicionar embalagem
-              </button>
-            ) : null}
-          </div>
+              </div>
+              {defaults.printers.length === 0 ? (
+                <p className="text-sm text-muted">
+                  Nenhuma impressora ainda.{" "}
+                  <Link href="/ajustes" className="text-ink underline decoration-line underline-offset-4">
+                    Cadastre a máquina
+                  </Link>{" "}
+                  para calcular a depreciação.
+                </p>
+              ) : null}
 
-          <Field id="manipulacao" label="Minutos de manipulação">
-            <input
-              id="manipulacao"
-              name="manipulacao"
-              required
-              inputMode="numeric"
-              value={handlingMinutes}
-              onChange={(event) => setHandlingMinutes(event.target.value)}
-              className="field font-mono"
-            />
-          </Field>
+              <div className="flex flex-col gap-4 border-t border-line pt-6">
+                <h2 className="text-base text-ink">Embalagem</h2>
+                {defaults.skus.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    Nenhuma embalagem ainda.{" "}
+                    <Link href="/estoque/insumo" className="text-ink underline decoration-line underline-offset-4">
+                      Lance a compra do insumo
+                    </Link>{" "}
+                    para incluir no preço.
+                  </p>
+                ) : (
+                  packaging.map((line, index) => (
+                    <div
+                      key={index}
+                      className="grid grid-cols-1 gap-3 border-t border-line pt-4 min-[720px]:grid-cols-[minmax(0,1fr)_8rem_auto] min-[720px]:items-end"
+                    >
+                      <Field id={`embalagem-sku-${index}`} label="Insumo">
+                        <select
+                          id={`embalagem-sku-${index}`}
+                          name="embalagem_sku"
+                          value={line.skuId}
+                          onChange={(event) => updatePackaging(index, { skuId: event.target.value })}
+                          className="field"
+                        >
+                          <option value="">Sem embalagem</option>
+                          {defaults.skus.map((sku) => (
+                            <option key={sku.id} value={sku.id}>
+                              {sku.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field id={`embalagem-quantidade-${index}`} label="Quantidade">
+                        <input
+                          id={`embalagem-quantidade-${index}`}
+                          name="embalagem_quantidade"
+                          inputMode="numeric"
+                          value={line.quantity}
+                          onChange={(event) => updatePackaging(index, { quantity: event.target.value })}
+                          className="field font-mono tabular-nums"
+                        />
+                      </Field>
+                      {packaging.length > 1 ? (
+                        <LineButton onClick={() => setPackaging((current) => current.filter((_, lineIndex) => lineIndex !== index))}>
+                          Remover
+                        </LineButton>
+                      ) : (
+                        <span className="hidden min-[720px]:block" />
+                      )}
+                    </div>
+                  ))
+                )}
+                {defaults.skus.length > 0 ? (
+                  <LineButton onClick={() => setPackaging((current) => [...current, { skuId: "", quantity: "" }])}>
+                    Adicionar embalagem
+                  </LineButton>
+                ) : null}
+              </div>
 
-          <p className="text-sm leading-relaxed text-muted">{defaults.ratesLabel}</p>
-
-          <div className="flex flex-col gap-3 min-[720px]:flex-row">
-            <button
-              type="submit"
-              name="acao"
-              value="calcular"
-              className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
-              disabled={pending}
-              aria-busy={pending && pendingAction === "calcular"}
-              onClick={() => setPendingAction("calcular")}
-            >
-              {pending && pendingAction === "calcular" ? "Calculando…" : "Calcular"}
-            </button>
-            <button
-              type="submit"
-              name="acao"
-              value="salvar"
-              className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
-              disabled={pending}
-              aria-busy={pending && pendingAction === "salvar"}
-              onClick={() => setPendingAction("salvar")}
-            >
-              {pending && pendingAction === "salvar" ? "Salvando…" : "Salvar produto"}
-            </button>
-          </div>
+              <p className="text-sm leading-relaxed text-muted">{defaults.ratesLabel}</p>
+            </>
+          ) : (
+            <div hidden>
+              <input name="nome" defaultValue={defaults.name} />
+              <input type="hidden" name="disponibilidade" value={availability} />
+              {filaments.map((line, index) => (
+                <div key={index}>
+                  <input name="filamento_tipo" value={line.type} readOnly />
+                  <input name="filamento_cor" value={line.color} readOnly />
+                  <input name="filamento_gramas" value={line.grams} readOnly />
+                </div>
+              ))}
+              <input name="minutos" value={minutes} readOnly />
+              <input name="impressora" value={printerId} readOnly />
+              <input name="manipulacao" value={handlingMinutes} readOnly />
+              {packaging.map((line, index) => (
+                <div key={index}>
+                  <input name="embalagem_sku" value={line.skuId} readOnly />
+                  <input name="embalagem_quantidade" value={line.quantity} readOnly />
+                </div>
+              ))}
+            </div>
+          )}
         </form>
-        <ProductFiles productId={defaults.productId} files={defaults.files} />
+        {section === "all" ? (
+          <ProductFiles productId={defaults.productId} files={defaults.files} />
+        ) : null}
       </div>
 
-      <aside aria-label="Memória de cálculo" aria-live="polite" className="max-w-[720px] border border-line bg-surface p-6 min-[1280px]:max-w-none">
-          <h2 className="text-sm text-muted">Preço sugerido</h2>
+      {showPrice ? (
+      <aside
+        aria-label="Memória de cálculo"
+        aria-live="polite"
+        className={
+          showComposition
+            ? "max-w-[720px] border border-line bg-surface p-6 min-[1280px]:sticky min-[1280px]:top-8 min-[1280px]:max-h-[calc(100dvh-11rem)] min-[1280px]:max-w-none min-[1280px]:overflow-y-auto"
+            : "max-w-[720px] border border-line bg-surface p-6"
+        }
+      >
+          <h2 className="text-[13px] text-muted">Preço sugerido</h2>
           {suggested ? (
             <p className="mt-2 font-mono text-3xl tabular-nums leading-none text-ink">
               {suggested}
@@ -441,13 +514,13 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               {memory.map((line) => (
                 <div key={line.label} className="flex items-baseline justify-between gap-4 border-t border-line py-2 text-sm">
                   <dt className="text-muted">{line.label}</dt>
-                  <dd className="font-mono text-ink">{line.amount}</dd>
+                  <dd className="font-mono tabular-nums text-ink">{line.amount}</dd>
                 </div>
               ))}
             </dl>
           ) : null}
           <div className="mt-6 flex flex-col gap-2 border-t border-line pt-6">
-            <label htmlFor="preco_base" className="text-sm text-ink">
+            <label htmlFor="preco_base" className="text-[13px] text-ink">
               Preço base
             </label>
             <input
@@ -459,13 +532,47 @@ export function ProductForm({ defaults }: { defaults: FormDefaults }) {
               disabled={suggested == null}
               required={defaults.suggested != null}
               aria-describedby="preco-base-dica"
-              className="field font-mono"
+              className="field font-mono tabular-nums"
             />
             <p id="preco-base-dica" className="text-sm text-muted">
               Nasce do preço sugerido. Você pode ajustar.
             </p>
           </div>
       </aside>
+      ) : null}
     </div>
+    <div
+      role="region"
+      aria-label="Ações do produto"
+      className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface min-[720px]:left-[232px]"
+    >
+      <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-3 min-[720px]:px-8">
+        <button
+          type="submit"
+          form="produto"
+          name="acao"
+          value="calcular"
+          className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
+          disabled={pending}
+          aria-busy={pending && pendingAction === "calcular"}
+          onClick={() => setPendingAction("calcular")}
+        >
+          {pending && pendingAction === "calcular" ? "Calculando…" : "Calcular"}
+        </button>
+        <button
+          type="submit"
+          form="produto"
+          name="acao"
+          value="salvar"
+          className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
+          disabled={pending}
+          aria-busy={pending && pendingAction === "salvar"}
+          onClick={() => setPendingAction("salvar")}
+        >
+          {pending && pendingAction === "salvar" ? "Salvando…" : "Salvar produto"}
+        </button>
+      </div>
+    </div>
+    </>
   )
 }

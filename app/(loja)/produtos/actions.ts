@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -54,9 +53,8 @@ function readFilaments(formData: FormData): FilamentLine[] | { error: string } {
     const type = types[index]
     const color = colors[index]
     const parsed = parseGrams(grams[index] ?? "", false)
-    if (!type || !color || parsed == null) {
-      return { error: "Confira tipo, cor e gramas de cada filamento." }
-    }
+    if (!type || !color) return { error: "Escolha um filamento cadastrado." }
+    if (parsed == null) return { error: "Informe as gramas de cada filamento." }
     lines.push({ type, color, grams: parsed })
   }
   return lines
@@ -90,7 +88,7 @@ function readProductId(data: unknown): number | null {
   return id
 }
 
-export async function saveProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
+export const saveProduct = clientAction(async function saveProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
   const action = String(formData.get("acao") ?? "")
   if (action !== "calcular" && action !== "salvar") {
     return { error: "Não foi possível salvar o produto." }
@@ -137,6 +135,14 @@ export async function saveProduct(_state: ProductFormState, formData: FormData):
   }
 
   const { supabase, accessToken } = await requireSession()
+  const stock = await supabase.from("filaments").select("type, color")
+  if (stock.error) return { error: "Não foi possível salvar o produto." }
+  const known = new Set(
+    (stock.data ?? []).map((row) => `${String(row.type).trim().toLocaleLowerCase("pt-BR")}\u0000${String(row.color).trim().toLocaleLowerCase("pt-BR")}`),
+  )
+  if (filaments.some((line) => !known.has(`${line.type.trim().toLocaleLowerCase("pt-BR")}\u0000${line.color.trim().toLocaleLowerCase("pt-BR")}`))) {
+    return { error: "Escolha um filamento cadastrado." }
+  }
   const body = {
     action: action === "calcular" ? "calculate" : "save",
     productId,
@@ -161,9 +167,9 @@ export async function saveProduct(_state: ProductFormState, formData: FormData):
   revalidatePath("/produtos")
   revalidatePath(`/produtos/${savedId}`)
   redirect(`/produtos/${savedId}?ok=${action === "calcular" ? "calculado" : "salvo"}`)
-}
+})
 
-export async function recalculateProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
+export const recalculateProduct = clientAction(async function recalculateProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
   const productId = Number(String(formData.get("produto") ?? ""))
   if (!Number.isInteger(productId) || productId <= 0) {
     return { error: "Não foi possível recalcular o preço." }
@@ -182,7 +188,7 @@ export async function recalculateProduct(_state: ProductFormState, formData: For
   revalidatePath("/produtos")
   revalidatePath(`/produtos/${savedId}`)
   redirect(`/produtos/${savedId}?ok=recalculado`)
-}
+})
 
 const memoryFields = [
   ["materialCents", "Material"],

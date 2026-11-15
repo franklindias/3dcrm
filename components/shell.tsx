@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react"
 import { DrawerLockProvider, useDrawerLocked } from "@/components/drawer-lock"
 import { Header } from "@/components/header"
 import { Sidebar } from "@/components/sidebar"
+import { SpaNavBind } from "@/components/spa-nav-bind"
 
 export function Shell({ email, children }: { email: string; children: React.ReactNode }) {
   return (
     <DrawerLockProvider>
+      <SpaNavBind />
       <ShellFrame email={email}>{children}</ShellFrame>
     </DrawerLockProvider>
   )
@@ -74,7 +76,7 @@ function ShellFrame({ email, children }: { email: string; children: React.ReactN
           id="conteudo"
           tabIndex={-1}
           inert={open && narrow ? true : undefined}
-          className="flex-1 overflow-y-auto p-4 min-[720px]:p-8"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 min-[720px]:p-8"
         >
           {children}
         </main>

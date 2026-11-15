@@ -22,7 +22,7 @@ Single-context. See `docs/agents/domain.md`.
 
 - Requisitos e fatias: `docs/prd.md`
 - Runtime, pastas e skills instaladas: `docs/stack.md`
-- Interface: `docs/design.md`, e a skill `minimalist-ui` quando a tarefa for visual
+- Interface: `docs/design.md`, e a skill `frontend-design` quando a tarefa for visual
 - Fórmula de preço: `docs/adr/0003-precificacao.md`
 - Fronteira de dados e segredos: `docs/adr/0002-backend-boundary.md`
 - Estoque, fila e arquivo: `docs/adr/0005-estoque-e-producao.md`
@@ -31,7 +31,7 @@ Single-context. See `docs/agents/domain.md`.
 ## Precedência
 
 1. ADRs e o PRD decidem comportamento de produto.
-2. `docs/design.md` decide a casca. A skill `minimalist-ui` decide tipo, cor, borda e botão. Onde o espaçamento de página de marketing da skill atrapalhar um painel operacional, vale `docs/design.md`.
+2. `docs/design.md` decide a casca, o tipo, a cor, a borda e o botão. `frontend-design` entra ao desenhar ou refazer uma tela, sem trocar a casca já fixada. Onde o espaçamento de página de marketing de uma skill atrapalhar um painel operacional, vale `docs/design.md`.
 3. `web-design-guidelines` decide foco visível, contraste, nome acessível e teclado.
 4. `vercel-react-best-practices` e `vercel-composition-patterns` decidem React.
 5. `supabase` e `supabase-postgres-best-practices` decidem Postgres, RLS, Auth e Edge Functions.

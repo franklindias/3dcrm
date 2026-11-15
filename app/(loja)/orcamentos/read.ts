@@ -29,6 +29,7 @@ export type QuoteListItem = {
   customerName: string
   status: QuoteView["status"]
   totalCents: number
+  orderId: number | null
 }
 
 const readError = "Não foi possível abrir o orçamento. Atualize a página."
@@ -173,6 +174,7 @@ export async function readQuotes(): Promise<{ quotes: QuoteListItem[]; error: st
       customerName: quote.customerName,
       status: quote.status,
       totalCents: quote.totalCents,
+      orderId: quote.orderId,
     })
   }
   return { quotes, error: null }

@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { readCustomers } from "@/app/(loja)/clientes/read"
@@ -57,7 +56,7 @@ function birthdayFromForm(formData: FormData): BirthdayDraft | null {
   }
 }
 
-export async function saveCustomer(
+export const saveCustomer = clientAction(async function saveCustomer(
   _state: CustomerFormState,
   formData: FormData,
 ): Promise<CustomerFormState> {
@@ -90,9 +89,9 @@ export async function saveCustomer(
   revalidatePath("/clientes")
   if (id) revalidatePath(`/clientes/${id}`)
   redirect(listAfterSave(formData))
-}
+})
 
-export async function archiveCustomer(
+export const archiveCustomer = clientAction(async function archiveCustomer(
   _state: CustomerFormState,
   formData: FormData,
 ): Promise<CustomerFormState> {
@@ -118,4 +117,4 @@ export async function archiveCustomer(
   revalidatePath("/clientes")
   revalidatePath(`/clientes/${id}`)
   redirect(`/clientes/${id}?aba=dados&aviso=arquivado`)
-}
+})

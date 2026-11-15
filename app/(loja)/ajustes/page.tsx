@@ -1,17 +1,19 @@
-import type { Metadata } from "next"
+import Link from "next/link"
+import { Navigate } from "react-router"
 import { PrinterForm } from "@/app/(loja)/ajustes/printer-form"
 import { SettingsForm } from "@/app/(loja)/ajustes/settings-form"
 import { formatCentavos, formatInteger, formatRate } from "@/app/(loja)/ajustes/money"
+import { ajustesHref, parseAjustes, type AjustesParams } from "@/app/(loja)/ajustes/query"
+import { Card } from "@/components/card"
+import { Drawer } from "@/components/drawer"
+import { InertWhenDrawer } from "@/components/drawer-lock"
+import { PageHeader } from "@/components/page-header"
+import { SegmentedControl } from "@/components/segmented-control"
+import { onlyStrings, usePageBody, useRouteSearch } from "@/lib/page"
 import { sections } from "@/lib/sections"
 import { createClient } from "@/lib/supabase/server"
 
-const section = sections.find((item) => item.href === "/ajustes")
-
-export const metadata: Metadata = {
-  title: section?.label ?? "Ajustes",
-}
-
-export const dynamic = "force-dynamic"
+const section = sections.find((item) => item.href === "/ajustes") ?? sections[9]
 
 type SettingsRow = {
   kwh_centavos: number | string
@@ -38,7 +40,20 @@ const emptySettings = {
   filamentPurchaseCount: "3",
 }
 
-export default async function Page() {
+export default function Page() {
+  const searchParams = useRouteSearch()
+  const params = onlyStrings(searchParams) as AjustesParams & { aviso?: string }
+  const body = usePageBody(() => renderPage(searchParams), [searchParams])
+  if (params.aba && params.aba !== "loja" && params.aba !== "impressoras") {
+    return <Navigate replace to={ajustesHref(parseAjustes({}))} />
+  }
+  return body
+}
+
+async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
+  const params = onlyStrings(raw) as AjustesParams & { aviso?: string }
+  const state = parseAjustes(params)
+  const closeHref = ajustesHref(state)
   const supabase = await createClient()
   const [{ data: settings, error: settingsError }, { data: printers, error: printersError }] =
     await Promise.all([
@@ -59,79 +74,113 @@ export default async function Page() {
   const machines = (printers ?? []) as PrinterRow[]
 
   return (
-    <article className="enter max-w-[720px]">
-      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
-        {section?.label ?? "Ajustes"}
-      </h1>
-      <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">
-        {section?.empty ?? "Defina a energia, as taxas e as impressoras da loja."}
-      </p>
-      {readError ? (
-        <p role="alert" className="mt-6 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          Não foi possível ler os ajustes. Recarregue a página.
-        </p>
-      ) : (
-        <>
-          <h2 className="mt-10 text-base font-medium leading-snug text-ink">
-            Parâmetros
-          </h2>
-          <SettingsForm
-            defaults={
-              saved
-                ? {
-                    kwh: formatCentavos(saved.kwh_centavos),
-                    failureRate: formatRate(saved.failure_rate),
-                    profitRate: formatRate(saved.profit_rate),
-                    taxRate: formatRate(saved.tax_rate),
-                    labor: formatCentavos(saved.labor_centavos_per_hour),
-                    filamentPurchaseCount: formatInteger(saved.filament_purchase_count),
-                  }
-                : emptySettings
-            }
-          />
-          <h2 className="mt-10 text-base font-medium leading-snug text-ink">
-            Impressoras
-          </h2>
-          {machines.length === 0 ? (
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">
-              Nenhuma impressora ainda. Cadastre a máquina para calcular a depreciação.
+    <article className="enter">
+      <InertWhenDrawer>
+        <PageHeader
+          title={section.label}
+          actions={
+            state.tab === "impressoras" ? (
+              <Link
+                href={ajustesHref(state, { creatingPrinter: true })}
+                className="btn-primary inline-flex h-11 items-center px-4 text-sm"
+              >
+                Nova impressora
+              </Link>
+            ) : null
+          }
+          filters={
+            <SegmentedControl
+              ariaLabel="Configurações"
+              activeId={state.tab}
+              options={[
+                { id: "loja", label: "Loja", href: ajustesHref(state, { tab: "loja" }) },
+                { id: "impressoras", label: "Impressoras", href: ajustesHref(state, { tab: "impressoras" }) },
+              ]}
+            />
+          }
+        />
+        {params.aviso === "impressora" ? (
+          <p role="status" className="mb-4 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
+            Impressora salva
+          </p>
+        ) : null}
+        {readError ? (
+          <Card>
+            <p role="alert" className="text-sm text-failure">
+              Não foi possível ler os ajustes. Recarregue a página.
             </p>
-          ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
-                <caption className="sr-only">Impressoras da loja</caption>
-                <thead>
-                  <tr className="text-muted">
-                    <th scope="col" className="pb-2 text-right font-normal">
-                      Preço de compra
-                    </th>
-                    <th scope="col" className="pb-2 text-right font-normal">
-                      Vida útil
-                    </th>
-                    <th scope="col" className="pb-2 text-right font-normal">
-                      Potência
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {machines.map((printer) => (
-                    <tr key={printer.id} className="border-t border-line">
-                      <td className="py-3 text-right font-mono">
-                        {formatReais(printer.purchase_price_centavos)}
-                      </td>
-                      <td className="py-3 text-right font-mono">
-                        {formatInteger(printer.useful_life_hours)} h
-                      </td>
-                      <td className="py-3 text-right font-mono">{formatInteger(printer.watts)} W</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          </Card>
+        ) : state.tab === "loja" ? (
+          <Card>
+            <h2 className="text-base font-medium text-ink">Parâmetros</h2>
+            <p className="mt-1 text-sm text-muted">{section.empty}</p>
+            <div className="mt-6">
+              <SettingsForm
+                defaults={
+                  saved
+                    ? {
+                        kwh: formatCentavos(saved.kwh_centavos),
+                        failureRate: formatRate(saved.failure_rate),
+                        profitRate: formatRate(saved.profit_rate),
+                        taxRate: formatRate(saved.tax_rate),
+                        labor: formatCentavos(saved.labor_centavos_per_hour),
+                        filamentPurchaseCount: formatInteger(saved.filament_purchase_count),
+                      }
+                    : emptySettings
+                }
+              />
             </div>
-          )}
-          <PrinterForm />
-        </>
-      )}
+          </Card>
+        ) : (
+          <Card>
+            <h2 className="text-base font-medium text-ink">Impressoras</h2>
+            {machines.length === 0 ? (
+              <p className="mt-4 text-sm leading-relaxed text-muted">
+                Nenhuma impressora ainda. Cadastre a máquina para calcular a depreciação.
+              </p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full border-separate border-spacing-0 text-sm">
+                  <caption className="sr-only">Impressoras da loja</caption>
+                  <thead>
+                    <tr className="text-muted">
+                      <th scope="col" className="h-10 border-b border-line text-end font-normal">
+                        Preço de compra
+                      </th>
+                      <th scope="col" className="h-10 border-b border-line text-end font-normal">
+                        Vida útil
+                      </th>
+                      <th scope="col" className="h-10 border-b border-line text-end font-normal">
+                        Potência
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {machines.map((printer) => (
+                      <tr key={printer.id}>
+                        <td className="h-11 border-b border-line text-end font-mono tabular-nums text-ink">
+                          {formatReais(printer.purchase_price_centavos)}
+                        </td>
+                        <td className="h-11 border-b border-line text-end font-mono tabular-nums text-ink">
+                          {formatInteger(printer.useful_life_hours)} h
+                        </td>
+                        <td className="h-11 border-b border-line text-end font-mono tabular-nums text-ink">
+                          {formatInteger(printer.watts)} W
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        )}
+      </InertWhenDrawer>
+      {state.creatingPrinter ? (
+        <Drawer title="Nova impressora" closeHref={closeHref}>
+          <PrinterForm returnTo={closeHref} />
+        </Drawer>
+      ) : null}
     </article>
   )
 }

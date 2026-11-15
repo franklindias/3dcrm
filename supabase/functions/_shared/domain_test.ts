@@ -12,6 +12,8 @@ import {
   archiveProduct,
   confirmOrder,
   draftOrder,
+  orderFlowColumn,
+  promisedDeliveryDate,
   keptOrderLine,
   rejectQuote,
   reviseQuote,
@@ -26,7 +28,12 @@ import {
   upcomingBirthdays,
   listSkus,
   metricView,
+  panelCalendarMonth,
+  panelDailySeries,
+  panelFigureChangePercent,
   panelFigures,
+  panelPreviousCalendarMonth,
+  panelRecentOrderChip,
   panelWindow,
   periodExpenseBuckets,
   purchaseSku,
@@ -35,6 +42,7 @@ import {
   shopCalendarDate,
   recordFilamentPurchase,
   setSkuMinimum,
+  reuseConnections,
   snapshotsFromZernio,
   webhookSync,
 } from "./domain.ts"
@@ -1617,6 +1625,101 @@ Deno.test("trocar o dia troca vendido, recebido, a receber e gastos", () => {
   assertEquals(day.spentCents, 7900)
 })
 
+Deno.test("a série diária cobre o mês e a soma dos dias iguala o cartão", () => {
+  const books = {
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
+      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0 },
+      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0 },
+    ],
+    payments: [
+      { on: "2026-11-10", amountCents: 6000 },
+      { on: "2026-11-12", amountCents: -1500 },
+    ],
+    filamentPurchases: [{ on: "2026-11-01", amountCents: 12000 }],
+    supplyPurchases: [{ on: "2026-11-30", amountCents: 3500 }],
+    looseExpenses: [{ on: "2026-11-13", amountCents: 20000 }],
+  }
+  const { start, end } = panelCalendarMonth("2026-11")
+  const month = panelFigures({ start, end, ...books })
+  const series = panelDailySeries(books, start, end)
+
+  assertEquals(series.length, 30)
+  assertEquals(series[0]?.on, "2026-11-01")
+  assertEquals(series[29]?.on, "2026-11-30")
+  assertEquals(series[8]?.soldCents, 0)
+  assertEquals(series[9]?.soldCents, 15000)
+  assertEquals(series[9]?.receivedCents, 6000)
+  assertEquals(series[11]?.receivedCents, -1500)
+
+  let sold = 0
+  let received = 0
+  let receivable = 0
+  let spent = 0
+  for (const point of series) {
+    sold += point.soldCents
+    received += point.receivedCents
+    receivable += point.receivableCents
+    spent += point.spentCents
+  }
+  assertEquals(sold, month.soldCents)
+  assertEquals(received, month.receivedCents)
+  assertEquals(receivable, month.receivableCents)
+  assertEquals(spent, month.spentCents)
+})
+
+Deno.test("a variação some quando o mês anterior é zero", () => {
+  assertEquals(panelFigureChangePercent(1000, 0), null)
+  assertEquals(panelFigureChangePercent(0, 0), null)
+  assertEquals(panelFigureChangePercent(15000, 10000), 50)
+  assertEquals(panelFigureChangePercent(5000, 10000), -50)
+})
+
+Deno.test("o mês anterior do calendário volta um mês", () => {
+  assertEquals(panelPreviousCalendarMonth("2026-11"), "2026-10")
+  assertEquals(panelPreviousCalendarMonth("2026-01"), "2025-12")
+})
+
+Deno.test("o chip de pedido recente deriva pagamento e produção", () => {
+  assertEquals(
+    panelRecentOrderChip({
+      status: "confirmed",
+      totalCents: 10000,
+      paidCents: 0,
+      lines: [{ sentToQueue: true, canceled: false, productionStatus: "waiting", takenFromShelf: false }],
+    }),
+    { kind: "awaiting_payment", label: "Aguardando pagamento" },
+  )
+  assertEquals(
+    panelRecentOrderChip({
+      status: "confirmed",
+      totalCents: 10000,
+      paidCents: 4000,
+      lines: [{ sentToQueue: true, canceled: false, productionStatus: "printing", takenFromShelf: false }],
+    }),
+    { kind: "awaiting_payment", label: "Aguardando pagamento" },
+  )
+  assertEquals(
+    panelRecentOrderChip({
+      status: "confirmed",
+      totalCents: 10000,
+      paidCents: 10000,
+      lines: [{ sentToQueue: true, canceled: false, productionStatus: "printing", takenFromShelf: false }],
+    }),
+    { kind: "in_production", label: "Em produção" },
+  )
+  assertEquals(
+    panelRecentOrderChip({
+      status: "confirmed",
+      totalCents: 5000,
+      paidCents: 5000,
+      lines: [{ sentToQueue: false, canceled: false, productionStatus: null, takenFromShelf: false }],
+    }),
+    { kind: "confirmed", label: "Confirmado" },
+  )
+})
+
 Deno.test("hoje, 7 dias e o mês seguem o calendário de São Paulo", () => {
   const beforeMidnight = new Date("2026-11-01T02:30:00.000Z")
   assertEquals(shopCalendarDate(beforeMidnight), "2026-10-31")
@@ -1977,6 +2080,102 @@ Deno.test("depois da entrega, pagamento negativo e ajuste com motivo registram a
     ]),
     { id: "entregue", confirmedOn: "2026-11-14T18:00:00.000Z" },
   )
+})
+
+Deno.test("contas já conectadas em outro profile da Zernio passam a valer na loja", () => {
+  assertEquals(
+    reuseConnections(
+      [
+        { id: "ig", profileId: "loja", platform: "instagram", username: "loja", displayName: "Loja" },
+        { id: "tk", profileId: "loja", platform: "tiktok", username: "loja", displayName: "" },
+        { id: "ads", profileId: "loja", platform: "metaads", username: "", displayName: "Meta" },
+        { id: "wa", profileId: "loja", platform: "whatsapp", username: "loja", displayName: "Zap" },
+      ],
+      "vazio",
+    ),
+    {
+      profileId: "loja",
+      connections: [
+        { kind: "instagram", accountId: "ig", displayName: "Loja" },
+        { kind: "tiktok", accountId: "tk", displayName: "loja" },
+        { kind: "metaads", accountId: "ads", displayName: "Meta" },
+      ],
+    },
+  )
+
+  assertEquals(
+    reuseConnections(
+      [
+        { id: "ig-a", profileId: "a", platform: "instagram", username: "a", displayName: "A" },
+        { id: "ig-b", profileId: "b", platform: "instagram", username: "b", displayName: "B" },
+      ],
+      null,
+    ),
+    null,
+  )
+
+  assertEquals(
+    reuseConnections(
+      [
+        { id: "ig-1", profileId: "loja", platform: "instagram", username: "um", displayName: "Um" },
+        { id: "ig-2", profileId: "loja", platform: "instagram", username: "dois", displayName: "Dois" },
+        { id: "tk", profileId: "loja", platform: "tiktok", username: "loja", displayName: "Loja" },
+      ],
+      "loja",
+    ),
+    {
+      profileId: "loja",
+      connections: [{ kind: "tiktok", accountId: "tk", displayName: "Loja" }],
+    },
+  )
+})
+
+Deno.test("o pedido entra numa etapa do fluxo", () => {
+  const line = {
+    canceled: false,
+    takenFromShelf: false,
+    productionStatus: null as "waiting" | "printing" | "ready" | null,
+  }
+  assertEquals(orderFlowColumn({ status: "draft", lines: [line] }), null)
+  assertEquals(orderFlowColumn({ status: "canceled", lines: [line] }), null)
+  assertEquals(orderFlowColumn({ status: "delivered", lines: [line] }), "delivered")
+  assertEquals(orderFlowColumn({ status: "ready", lines: [line] }), "ready")
+  assertEquals(orderFlowColumn({ status: "confirmed", lines: [] }), "waiting_print")
+  assertEquals(orderFlowColumn({ status: "confirmed", lines: [line] }), "waiting_print")
+  assertEquals(
+    orderFlowColumn({ status: "confirmed", lines: [{ ...line, productionStatus: "waiting" }] }),
+    "waiting_print",
+  )
+  assertEquals(
+    orderFlowColumn({
+      status: "confirmed",
+      lines: [
+        { ...line, productionStatus: "printing" },
+        { ...line, productionStatus: "waiting" },
+      ],
+    }),
+    "waiting_print",
+  )
+  assertEquals(
+    orderFlowColumn({ status: "confirmed", lines: [{ ...line, productionStatus: "printing" }] }),
+    "printing",
+  )
+  assertEquals(
+    orderFlowColumn({ status: "confirmed", lines: [{ ...line, productionStatus: "ready" }] }),
+    "ready",
+  )
+  assertEquals(
+    orderFlowColumn({ status: "confirmed", lines: [{ ...line, takenFromShelf: true }] }),
+    "ready",
+  )
+})
+
+Deno.test("a data prevista de entrega é um dia do calendário ou fica em branco", () => {
+  assertEquals(promisedDeliveryDate(""), { ok: true, date: null })
+  assertEquals(promisedDeliveryDate("  "), { ok: true, date: null })
+  assertEquals(promisedDeliveryDate("2026-11-20"), { ok: true, date: "2026-11-20" })
+  assertEquals(promisedDeliveryDate("2026-02-31"), { ok: false, message: "Informe a data prevista de entrega." })
+  assertEquals(promisedDeliveryDate("20/11/2026"), { ok: false, message: "Informe a data prevista de entrega." })
 })
 
 Deno.test("o webhook de teste e o evento que não é métrica não sincronizam", () => {

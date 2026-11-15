@@ -1,9 +1,16 @@
 "use client"
 
+import { DownloadSimple } from "@phosphor-icons/react"
 import { useState } from "react"
 import { signProductFile } from "@/app/(loja)/produtos/file-actions"
 
-export function DownloadFiles({ files }: { files: { id: number; name: string }[] }) {
+export function DownloadFiles({
+  files,
+  compact = false,
+}: {
+  files: { id: number; name: string }[]
+  compact?: boolean
+}) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -38,18 +45,21 @@ export function DownloadFiles({ files }: { files: { id: number; name: string }[]
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <ul className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
+      <ul className="flex flex-col">
         {files.map((file) => (
-          <li key={file.id} className="flex flex-wrap items-center gap-3">
-            <span className="text-sm text-ink">{file.name}</span>
+          <li key={file.id} className="flex min-w-0 items-center gap-1">
+            <span className={`min-w-0 flex-1 truncate text-muted ${compact ? "text-[12px] leading-4" : "text-[13px]"}`} title={file.name}>
+              {file.name}
+            </span>
             <button
               type="button"
-              className="inline-flex min-h-11 items-center text-sm text-ink underline decoration-line underline-offset-4 disabled:opacity-60"
+              className={`inline-flex shrink-0 items-center justify-center rounded-[6px] text-ink hover:bg-canvas disabled:opacity-60 ${compact ? "size-6" : "size-8"}`}
+              aria-label={`Baixar ${file.name}`}
               disabled={pending}
               onClick={() => void onDownload(file.id)}
             >
-              Baixar
+              <DownloadSimple size={compact ? 14 : 16} weight="bold" aria-hidden="true" />
             </button>
           </li>
         ))}

@@ -1,185 +1,252 @@
-import type { Metadata } from "next"
 import Link from "next/link"
-import { periodFromQuery, readPanel, readUnpaidProduction, type PanelPeriod } from "@/app/(loja)/painel/read"
+import { FinancialChart } from "@/components/charts/financial-chart"
+import { Sparkline } from "@/components/charts/sparkline"
+import { Card } from "@/components/card"
+import { MetricCard } from "@/components/metric-card"
+import { MonthPicker } from "@/components/month-picker"
+import { PageHeader } from "@/components/page-header"
+import { StatusChip, type StatusChipTone } from "@/components/status-chip"
+import { readAttentionItems } from "@/lib/attention-read"
+import { onlyStrings, usePageBody, useRouteSearch } from "@/lib/page"
 import { formatCents } from "@/lib/money"
 import { sections } from "@/lib/sections"
-import type { PanelFigures } from "@/supabase/functions/_shared/domain"
+import { monthFromQuery, readPanel } from "@/app/(loja)/painel/read"
+import { panelCalendarMonthFromInstant } from "@/supabase/functions/_shared/domain"
+import type { PanelRecentOrderChipKind } from "@/supabase/functions/_shared/domain"
 
 const section = sections[0]
 
-export const metadata: Metadata = {
-  title: section.label,
-}
-
-export const dynamic = "force-dynamic"
-
-const periods: { kind: PanelPeriod; query: string; label: string }[] = [
-  { kind: "today", query: "hoje", label: "Hoje" },
-  { kind: "seven_days", query: "7-dias", label: "7 dias" },
-  { kind: "month", query: "mes", label: "Mês" },
+const metricCards = [
+  { key: "soldCents" as const, label: "Vendido", series: "soldCents" as const },
+  { key: "receivedCents" as const, label: "Recebido", series: "receivedCents" as const },
+  { key: "receivableCents" as const, label: "A receber", series: "receivableCents" as const },
+  { key: "spentCents" as const, label: "Gastos", series: "spentCents" as const },
 ]
 
-const queueStatus = {
+const queueTone = {
+  waiting: "waiting",
+  printing: "printing",
+  ready: "ready",
+} as const satisfies Record<"waiting" | "printing" | "ready", StatusChipTone>
+
+const queueLabel = {
   waiting: "Aguardando",
   printing: "Produzindo",
   ready: "Pronto",
 } as const
 
-const figures: {
-  key: keyof PanelFigures
-  label: string
-  span: string
-  size: string
-}[] = [
-  { key: "soldCents", label: "Vendido", span: "min-[960px]:col-span-7", size: "text-[3rem]" },
-  { key: "receivedCents", label: "Recebido", span: "min-[960px]:col-span-5", size: "text-[2rem]" },
-  { key: "receivableCents", label: "A receber", span: "min-[960px]:col-span-5", size: "text-[2rem]" },
-  { key: "spentCents", label: "Gastos", span: "min-[960px]:col-span-7", size: "text-[2rem]" },
-]
+function chipTone(kind: PanelRecentOrderChipKind): StatusChipTone {
+  if (kind === "awaiting_payment") return "attention"
+  if (kind === "in_production") return "printing"
+  if (kind === "ready") return "ready"
+  if (kind === "delivered") return "success"
+  if (kind === "draft") return "draft"
+  return "waiting"
+}
 
-export default async function Page({
-  searchParams,
-}: {
-  searchParams: Promise<{ periodo?: string | string[] }>
-}) {
-  const { periodo } = await searchParams
-  const period = periodFromQuery(periodo)
-  const [unpaid, panel] = await Promise.all([readUnpaidProduction(), readPanel(period)])
+export default function Page() {
+  const searchParams = useRouteSearch()
+  return usePageBody(() => renderPage(searchParams), [searchParams])
+}
+
+async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
+  const { mes } = onlyStrings(raw)
+  const month = monthFromQuery(mes)
+  const maxMonth = panelCalendarMonthFromInstant(new Date())
+  const [panel, attention] = await Promise.all([readPanel(month), readAttentionItems()])
   const count = new Intl.NumberFormat("pt-BR")
 
   return (
     <article className="enter">
-      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
-        {section.label}
-      </h1>
-      {unpaid.error ? (
-        <p role="alert" className="mt-4 max-w-xl rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {unpaid.error}
-        </p>
-      ) : unpaid.orders.length > 0 ? (
-        <ul className="mt-6 flex max-w-xl flex-col gap-4">
-          {unpaid.orders.map((order) => (
-            <li key={order.orderId} className="text-sm text-ink">
-              <Link
-                href={`/pedidos/${order.orderId}`}
-                className="underline decoration-line underline-offset-4"
-              >
-                Pedido de {order.customerName}
-              </Link>
-              <span className="mt-1 block">{order.sentence}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <nav aria-label="Período" className="mt-8 flex gap-6 text-sm">
-        {periods.map((item) => {
-          const current = item.kind === period
-          return (
-            <Link
-              key={item.kind}
-              href={`/painel?periodo=${item.query}`}
-              aria-current={current ? "page" : undefined}
-              className={
-                current
-                  ? "border-b-2 border-ink pb-1 text-ink"
-                  : "border-b-2 border-transparent pb-1 text-muted"
-              }
-            >
-              {item.label}
-            </Link>
-          )
-        })}
-      </nav>
+      <PageHeader
+        title={section.label}
+        filters={<MonthPicker month={month} maxMonth={maxMonth} />}
+        actions={
+          <Link href="/pedidos?novo=1" className="btn-primary inline-flex h-11 items-center px-4 text-sm">
+            Novo pedido
+          </Link>
+        }
+      />
+
       {panel.error ? (
-        <p role="alert" className="mt-4 max-w-xl rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {panel.error}
-        </p>
+        <Card>
+          <p role="alert" className="text-sm text-failure">
+            {panel.error}
+          </p>
+        </Card>
       ) : (
-        <div className="mt-6 grid grid-cols-1 gap-4 min-[960px]:grid-cols-12">
-          {figures.map((figure) => (
-            <section
-              key={figure.key}
-              aria-labelledby={`painel-${figure.key}`}
-              className={`rounded-[8px] border border-line bg-surface p-6 ${figure.span}`}
-            >
-              <h2 id={`painel-${figure.key}`} className="text-sm text-muted">
-                {figure.label}
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 min-[720px]:grid-cols-2 min-[1200px]:grid-cols-4">
+            {metricCards.map((item) => (
+              <MetricCard
+                key={item.key}
+                id={`painel-${item.key}`}
+                label={item.label}
+                valueCents={panel.figures[item.key]}
+                changePercent={panel.changes[item.key]}
+                chart={<Sparkline points={panel.dailySeries} series={item.series} label={item.label} />}
+              />
+            ))}
+          </div>
+
+          <Card ariaLabelledby="painel-grafico">
+            <h2 id="painel-grafico" className="text-base font-medium text-ink">
+              Visão financeira
+            </h2>
+            <p className="mt-1 text-sm text-muted">Vendido e gastos, um ponto por dia do mês.</p>
+            <div className="mt-4">
+              <FinancialChart points={panel.dailySeries} />
+            </div>
+          </Card>
+
+          <div className="grid grid-cols-1 gap-4 min-[960px]:grid-cols-2">
+            <Card ariaLabelledby="painel-fila">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 id="painel-fila" className="text-base font-medium text-ink">
+                  Fila
+                </h2>
+                <Link href="/producao" className="text-sm text-ink underline decoration-line underline-offset-4">
+                  Ver fila
+                </Link>
+              </div>
+              {panel.queueError ? (
+                <p role="alert" className="mt-4 text-sm text-failure">
+                  {panel.queueError}
+                </p>
+              ) : panel.queue.length === 0 ? (
+                <p className="mt-4 text-sm text-muted">Nenhuma linha na fila. Envie uma linha para imprimir.</p>
+              ) : (
+                <ul className="mt-4">
+                  {panel.queue.map((line) => (
+                    <li key={line.key} className="flex items-center justify-between gap-3 border-t border-line py-3 text-sm first:border-t-0">
+                      <div className="min-w-0">
+                        <Link href={line.href} className="font-medium text-ink underline decoration-line underline-offset-4">
+                          {line.title}
+                        </Link>
+                        <p className="mt-0.5 text-muted">{count.format(line.quantity)} un.</p>
+                      </div>
+                      <StatusChip tone={queueTone[line.status]}>{queueLabel[line.status]}</StatusChip>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card ariaLabelledby="painel-pedidos">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 id="painel-pedidos" className="text-base font-medium text-ink">
+                  Pedidos recentes
+                </h2>
+                <Link href="/pedidos" className="text-sm text-ink underline decoration-line underline-offset-4">
+                  Ver todos
+                </Link>
+              </div>
+              {panel.recentOrders.length === 0 ? (
+                <p className="mt-4 text-sm text-muted">Nenhum pedido ainda.</p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
+                    <caption className="sr-only">Pedidos recentes</caption>
+                    <thead className="text-muted">
+                      <tr>
+                        <th scope="col" className="border-b border-line py-2 pe-3 font-normal">
+                          Nº
+                        </th>
+                        <th scope="col" className="border-b border-line py-2 pe-3 font-normal">
+                          Cliente
+                        </th>
+                        <th scope="col" className="border-b border-line py-2 pe-3 font-normal">
+                          Data
+                        </th>
+                        <th scope="col" className="border-b border-line py-2 pe-3 text-right font-normal">
+                          Total
+                        </th>
+                        <th scope="col" className="border-b border-line py-2 font-normal">
+                          Estado
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {panel.recentOrders.map((order) => (
+                        <tr key={order.id}>
+                          <td className="border-b border-line py-3 pe-3 font-mono tabular-nums">
+                            <Link
+                              href={`/pedidos/${order.id}`}
+                              className="text-ink underline decoration-line underline-offset-4"
+                            >
+                              {order.id}
+                            </Link>
+                          </td>
+                          <td className="border-b border-line py-3 pe-3 text-ink">{order.customerName}</td>
+                          <td className="border-b border-line py-3 pe-3 text-ink">{order.confirmedLabel}</td>
+                          <td className="border-b border-line py-3 pe-3 text-right font-mono tabular-nums text-ink">
+                            {formatCents(order.totalCents)}
+                          </td>
+                          <td className="border-b border-line py-3">
+                            <StatusChip tone={chipTone(order.chip.kind)}>{order.chip.label}</StatusChip>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 min-[960px]:grid-cols-2">
+            <Card ariaLabelledby="painel-atencao">
+              <h2 id="painel-atencao" className="text-base font-medium text-ink">
+                Atenção
               </h2>
-              <p
-                data-figure={figure.key}
-                className={`mt-3 font-mono tabular-nums leading-none text-ink ${figure.size}`}
-              >
-                {formatCents(panel.figures[figure.key])}
-              </p>
-            </section>
-          ))}
-          <section aria-labelledby="painel-fila" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-7">
-            <h2 id="painel-fila" className="text-base font-medium leading-snug text-ink">
-              Fila de hoje
-            </h2>
-            {panel.queueError ? (
-              <p role="alert" className="mt-4 text-sm text-failure">{panel.queueError}</p>
-            ) : panel.queue.length === 0 ? (
-              <p className="mt-4 text-sm leading-relaxed text-muted">
-                Nenhuma linha na fila hoje. Envie uma linha para imprimir.
-              </p>
-            ) : (
-              <ul className="mt-4">
-                {panel.queue.map((line) => (
-                  <li key={line.key} className="border-t border-line py-3 text-sm first:border-t-0">
-                    <Link href={line.href} className="text-ink underline decoration-line underline-offset-4">
-                      {line.title}
-                    </Link>
-                    <span className="mt-1 block text-muted">
-                      {line.detail} · {queueStatus[line.status]}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section aria-labelledby="painel-aniversarios" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-5">
-            <h2 id="painel-aniversarios" className="text-base font-medium leading-snug text-ink">
-              Aniversariantes
-            </h2>
-            {panel.birthdays.length === 0 ? (
-              <p className="mt-4 text-sm leading-relaxed text-muted">Nenhum aniversário nos próximos 7 dias.</p>
-            ) : (
-              <ul className="mt-4">
-                {panel.birthdays.map((person) => (
-                  <li key={person.id} className="border-t border-line py-3 text-sm text-ink first:border-t-0">
-                    <span className="font-mono tabular-nums">
-                      {String(person.day).padStart(2, "0")}/{String(person.month).padStart(2, "0")}
-                    </span>
-                    <span className="mt-1 block">{person.name}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section aria-labelledby="painel-minimos" className="rounded-[8px] border border-line bg-surface p-6 min-[960px]:col-span-12">
-            <h2 id="painel-minimos" className="text-base font-medium leading-snug text-ink">
-              Abaixo do mínimo
-            </h2>
-            {panel.shortages.length === 0 ? (
-              <p className="mt-4 text-sm leading-relaxed text-muted">
-                Nenhum insumo ou prateleira abaixo do mínimo.
-              </p>
-            ) : (
-              <ul className="mt-4">
-                {panel.shortages.map((item) => (
-                  <li key={item.key} className="flex items-baseline justify-between gap-4 border-t border-line py-3 text-sm first:border-t-0">
-                    <span className="text-ink">
-                      {item.kind} {item.name}
-                    </span>
-                    <span className="font-mono tabular-nums text-ink">
-                      {count.format(item.quantity)} / {count.format(item.minimum)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+              {attention.length === 0 ? (
+                <p className="mt-4 text-sm text-muted">Nada pendente agora.</p>
+              ) : (
+                <ul className="mt-4">
+                  {attention.map((item) => (
+                    <li key={item.key} className="border-t border-line py-3 text-sm first:border-t-0">
+                      <Link href={item.href} className="text-ink underline decoration-line underline-offset-4">
+                        {item.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card ariaLabelledby="painel-aniversarios">
+              <div className="flex items-baseline justify-between gap-4">
+                <h2 id="painel-aniversarios" className="text-base font-medium text-ink">
+                  Aniversariantes
+                </h2>
+                <Link
+                  href="/clientes?aniversario=1"
+                  className="text-sm text-ink underline decoration-line underline-offset-4"
+                >
+                  Ver todos
+                </Link>
+              </div>
+              {panel.birthdays.length === 0 ? (
+                <p className="mt-4 text-sm text-muted">Nenhum aniversário nos próximos 7 dias.</p>
+              ) : (
+                <ul className="mt-4">
+                  {panel.birthdays.map((person) => (
+                    <li key={person.id} className="border-t border-line py-3 text-sm first:border-t-0">
+                      <Link
+                        href={`/clientes/${person.id}`}
+                        className="text-ink underline decoration-line underline-offset-4"
+                      >
+                        <span className="font-mono tabular-nums">
+                          {String(person.day).padStart(2, "0")}/{String(person.month).padStart(2, "0")}
+                        </span>
+                        <span className="mt-0.5 block">{person.name}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
         </div>
       )}
     </article>

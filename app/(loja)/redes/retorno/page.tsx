@@ -1,14 +1,13 @@
-import { redirect } from "next/navigation"
 import { finishConnection } from "@/app/(loja)/redes/actions"
+import { usePageBody, useRouteSearch, type RouteSearch } from "@/lib/page"
+import { redirect } from "next/navigation"
 
-export const dynamic = "force-dynamic"
+export default function RetornoPage() {
+  const searchParams = useRouteSearch()
+  return usePageBody(() => renderPage(searchParams), [searchParams])
+}
 
-export default async function RetornoPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>
-}) {
-  const params = await searchParams
+async function renderPage(params: RouteSearch) {
   const alvo = first(params.alvo)
   const accountId = first(params.accountId)
   const failure = first(params.error)
@@ -17,6 +16,7 @@ export default async function RetornoPage({
 
   const connected = await finishConnection(alvo, accountId)
   redirect(connected ? "/redes?aviso=conectado" : "/redes?aviso=conexao-falhou")
+  return null
 }
 
 function first(value: string | string[] | undefined): string | undefined {

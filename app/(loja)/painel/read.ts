@@ -1,21 +1,24 @@
+import { formatConfirmedAt } from "@/app/(loja)/pedidos/read"
 import { readProduction } from "@/app/(loja)/producao/read"
 import { createClient } from "@/lib/supabase/server"
 import {
-  listSkus,
-  noPaymentYet,
+  panelCalendarMonth,
+  panelCalendarMonthFromInstant,
+  panelDailySeries,
+  panelFigureChangePercent,
   panelFigures,
-  panelWindow,
+  panelPreviousCalendarMonth,
+  panelRecentOrderChip,
   periodExpenseBuckets,
   priceOrder,
   receivedCents,
-  shelvesBelowMinimum,
   shopCalendarDate,
   upcomingBirthdays,
+  noPaymentYet,
+  type PanelDailyPoint,
   type PanelFigures,
-  type PanelPeriod,
+  type PanelRecentOrderChipKind,
 } from "@/supabase/functions/_shared/domain"
-
-export type { PanelPeriod }
 
 export type UnpaidProduction = {
   orderId: number
@@ -102,18 +105,26 @@ export async function readUnpaidProduction(): Promise<{
   return { orders, error: null }
 }
 
-export function periodFromQuery(value: string | string[] | undefined): PanelPeriod {
+export function monthFromQuery(value: string | string[] | undefined, now = new Date()): string {
   const raw = Array.isArray(value) ? value[0] : value
-  if (raw === "7-dias") return "seven_days"
-  if (raw === "mes") return "month"
-  return "today"
+  if (typeof raw === "string" && /^\d{4}-\d{2}$/.test(raw)) {
+    try {
+      panelCalendarMonth(raw)
+      return raw
+    } catch {
+      /* mês inválido */
+    }
+  }
+  return panelCalendarMonthFromInstant(now)
 }
+
+export type PanelFigureChanges = Record<keyof PanelFigures, number | null>
 
 export type PanelQueueItem = {
   key: string
   href: string
   title: string
-  detail: string
+  quantity: number
   status: "waiting" | "printing" | "ready"
 }
 
@@ -124,19 +135,22 @@ export type PanelBirthdayItem = {
   month: number
 }
 
-export type PanelShortage = {
-  key: string
-  kind: "Insumo" | "Prateleira"
-  name: string
-  quantity: number
-  minimum: number
+export type PanelRecentOrder = {
+  id: number
+  customerName: string
+  confirmedLabel: string
+  totalCents: number
+  chip: { kind: PanelRecentOrderChipKind; label: string }
 }
 
 export type PanelSnapshot = {
+  month: string
   figures: PanelFigures
+  changes: PanelFigureChanges
+  dailySeries: PanelDailyPoint[]
   queue: PanelQueueItem[]
+  recentOrders: PanelRecentOrder[]
   birthdays: PanelBirthdayItem[]
-  shortages: PanelShortage[]
   error: string | null
   queueError: string | null
 }
@@ -148,7 +162,14 @@ const emptyFigures: PanelFigures = {
   spentCents: 0,
 }
 
-function calendarDay(iso: string | null): string | null {
+const emptyChanges: PanelFigureChanges = {
+  soldCents: null,
+  receivedCents: null,
+  receivableCents: null,
+  spentCents: null,
+}
+
+function calendarDayFromIso(iso: string | null): string | null {
   if (!iso) return null
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return null
@@ -156,58 +177,51 @@ function calendarDay(iso: string | null): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null
 }
 
-function embeddedProduct(value: unknown): { name: string; archived: boolean } | null {
-  const row = Array.isArray(value) ? value[0] : value
-  if (!row || typeof row !== "object" || !("name" in row)) return null
-  const name = (row as { name?: unknown }).name
-  const archivedAt = (row as { archived_at?: unknown }).archived_at
-  if (typeof name !== "string" || !name.trim()) return null
-  return { name: name.trim(), archived: archivedAt != null }
+type OrderStatus = "draft" | "confirmed" | "ready" | "delivered" | "canceled"
+
+function isOrderStatus(value: string): value is OrderStatus {
+  return value === "draft" || value === "confirmed" || value === "ready" || value === "delivered" || value === "canceled"
 }
 
-export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
+export async function readPanel(month: string): Promise<PanelSnapshot> {
   const now = new Date()
-  const window = panelWindow(period, now)
+  const { start, end } = panelCalendarMonth(month)
   const supabase = await createClient()
   const failed: PanelSnapshot = {
+    month,
     figures: emptyFigures,
+    changes: emptyChanges,
+    dailySeries: [],
     queue: [],
+    recentOrders: [],
     birthdays: [],
-    shortages: [],
     error: readError,
     queueError: null,
   }
 
-  const [ordersResult, paymentsResult, expensesResult, customersResult, skusResult, shelfResult, production] =
-    await Promise.all([
-      supabase.from("orders").select("id, status, confirmed_at, discount_kind, discount_cents, discount_bps"),
-      supabase.from("payments").select("order_id, amount_cents, created_at"),
-      supabase.from("expenses").select("amount_cents, category, occurred_on"),
-      supabase.from("customers").select("id, name, birthday_day, birthday_month, archived_at").is("archived_at", null),
-      supabase.from("skus").select("name, quantity, unit_cost_cents, minimum"),
-      supabase.from("shelf_stock").select("product_id, quantity, minimum, products(name, archived_at)"),
-      readProduction(),
-    ])
+  const [ordersResult, paymentsResult, expensesResult, customersResult, production] = await Promise.all([
+    supabase.from("orders").select("id, status, confirmed_at, discount_kind, discount_cents, discount_bps, customers(name)"),
+    supabase.from("payments").select("order_id, amount_cents, created_at"),
+    supabase.from("expenses").select("amount_cents, category, occurred_on"),
+    supabase.from("customers").select("id, name, birthday_day, birthday_month, archived_at").is("archived_at", null),
+    readProduction(),
+  ])
 
-  if (
-    ordersResult.error
-    || paymentsResult.error
-    || expensesResult.error
-    || customersResult.error
-    || skusResult.error
-    || shelfResult.error
-  ) {
+  if (ordersResult.error || paymentsResult.error || expensesResult.error || customersResult.error) {
     return { ...failed, queueError: production.error }
   }
 
-  const orderRows = (ordersResult.data ?? []) as {
+  type OrderRow = {
     id: number | string
     status: string
     confirmed_at: string | null
     discount_kind: string
     discount_cents: number | string | null
     discount_bps: number | string | null
-  }[]
+    customers: unknown
+  }
+
+  const orderRows = (ordersResult.data ?? []) as OrderRow[]
   const orderIds = orderRows.flatMap((row) => {
     const id = asInt(row.id)
     return id == null ? [] : [id]
@@ -216,14 +230,30 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
 
   const { data: lineData, error: lineError } = orderIds.length === 0
     ? { data: [], error: null }
-    : await supabase.from("order_items").select("order_id, quantity, unit_price_cents").in("order_id", orderIds)
+    : await supabase
+      .from("order_items")
+      .select("order_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled")
+      .in("order_id", orderIds)
   if (lineError) return { ...failed, queueError: production.error }
 
-  const linesByOrder = new Map<number, { quantity: number; unitPriceCents: number }[]>()
+  type LineRecord = {
+    quantity: number
+    unitPriceCents: number
+    sentToQueue: boolean
+    takenFromShelf: boolean
+    productionStatus: "waiting" | "printing" | "ready" | null
+    canceled: boolean
+  }
+
+  const linesByOrder = new Map<number, LineRecord[]>()
   for (const row of (lineData ?? []) as {
     order_id: number | string
     quantity: number | string
     unit_price_cents: number | string
+    sent_to_queue: boolean
+    taken_from_shelf: boolean
+    production_status: "waiting" | "printing" | "ready" | null
+    canceled: boolean
   }[]) {
     const orderId = asInt(row.order_id)
     const quantity = asInt(row.quantity)
@@ -232,7 +262,14 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
       return { ...failed, queueError: production.error }
     }
     const lines = linesByOrder.get(orderId) ?? []
-    lines.push({ quantity, unitPriceCents })
+    lines.push({
+      quantity,
+      unitPriceCents,
+      sentToQueue: row.sent_to_queue,
+      takenFromShelf: row.taken_from_shelf,
+      productionStatus: row.production_status,
+      canceled: row.canceled,
+    })
     linesByOrder.set(orderId, lines)
   }
 
@@ -245,7 +282,7 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
   }[]) {
     const orderId = asInt(row.order_id)
     const amountCents = asInt(row.amount_cents)
-    const on = calendarDay(row.created_at)
+    const on = calendarDayFromIso(row.created_at)
     if (orderId == null || amountCents == null || on == null) return { ...failed, queueError: production.error }
     payments.push({ on, amountCents })
     const list = paidByOrder.get(orderId) ?? []
@@ -262,14 +299,16 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
   for (const row of orderRows) {
     const id = asInt(row.id)
     if (id == null) return { ...failed, queueError: production.error }
-    const confirmedOn = row.confirmed_at == null ? null : calendarDay(row.confirmed_at)
+    const confirmedOn = row.confirmed_at == null ? null : calendarDayFromIso(row.confirmed_at)
     if (row.confirmed_at != null && confirmedOn == null) return { ...failed, queueError: production.error }
-    const inWindow = confirmedOn != null && confirmedOn >= window.start && confirmedOn <= window.end
-    const counts = row.status !== "draft" && row.status !== "canceled" && inWindow
+    const counts = row.status !== "draft" && row.status !== "canceled"
     let totalCents = 0
     if (counts) {
       const priced = priceOrder({
-        lines: linesByOrder.get(id) ?? [],
+        lines: (linesByOrder.get(id) ?? []).map((line) => ({
+          quantity: line.quantity,
+          unitPriceCents: line.unitPriceCents,
+        })),
         reaisCents: row.discount_kind === "reais" ? asInt(row.discount_cents) : null,
         basisPoints: row.discount_kind === "percent" ? asInt(row.discount_bps) : null,
       })
@@ -298,7 +337,20 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
   }
   const { filamentPurchases, supplyPurchases, looseExpenses } = periodExpenseBuckets(expenseRows)
 
-  const people: { id: number; name: string; day: number; month: number }[] = []
+  const books = { orders, payments, filamentPurchases, supplyPurchases, looseExpenses }
+  const figures = panelFigures({ ...books, start, end })
+  const dailySeries = panelDailySeries(books, start, end)
+  const previousWindow = panelCalendarMonth(panelPreviousCalendarMonth(month))
+  const previousFigures = panelFigures({ ...books, start: previousWindow.start, end: previousWindow.end })
+  const changes: PanelFigureChanges = {
+    soldCents: panelFigureChangePercent(figures.soldCents, previousFigures.soldCents),
+    receivedCents: panelFigureChangePercent(figures.receivedCents, previousFigures.receivedCents),
+    receivableCents: panelFigureChangePercent(figures.receivableCents, previousFigures.receivableCents),
+    spentCents: panelFigureChangePercent(figures.spentCents, previousFigures.spentCents),
+  }
+
+  type Person = { id: number; name: string; day: number; month: number }
+  const people: Person[] = []
   for (const row of (customersResult.data ?? []) as {
     id: number | string
     name: string
@@ -315,92 +367,56 @@ export async function readPanel(period: PanelPeriod): Promise<PanelSnapshot> {
     people.push({ id, name, day: row.birthday_day, month: row.birthday_month })
   }
 
-  const skuRows: {
-    name: string
-    quantity: number
-    unitCostCents: number
-    minimum: number | null
-  }[] = []
-  for (const row of (skusResult.data ?? []) as {
-    name: string
-    quantity: number | string
-    unit_cost_cents: number | string
-    minimum: number | string | null
-  }[]) {
-    const quantity = asInt(row.quantity)
-    const unitCostCents = asInt(row.unit_cost_cents)
-    const minimum = row.minimum == null || row.minimum === "" ? null : asInt(row.minimum)
-    if (quantity == null || unitCostCents == null || (row.minimum != null && row.minimum !== "" && minimum == null)) {
-      return { ...failed, queueError: production.error }
-    }
-    skuRows.push({ name: row.name, quantity, unitCostCents, minimum })
-  }
-  const skuShortages: PanelShortage[] = []
-  for (const sku of listSkus(skuRows)) {
-    if (!sku.belowMinimum || sku.minimum == null) continue
-    skuShortages.push({
-      key: `insumo-${sku.name}`,
-      kind: "Insumo",
-      name: sku.name,
-      quantity: sku.quantity,
-      minimum: sku.minimum,
-    })
-  }
+  const recentRows = [...orderRows].sort((left, right) => {
+    const leftId = asInt(left.id) ?? 0
+    const rightId = asInt(right.id) ?? 0
+    return rightId - leftId
+  })
 
-  const shelfLevels: { id: number; name: string; quantity: number; minimum: number | null }[] = []
-  for (const row of (shelfResult.data ?? []) as {
-    product_id: number | string
-    quantity: number | string
-    minimum: number | string | null
-    products: unknown
-  }[]) {
-    const product = embeddedProduct(row.products)
-    if (!product || product.archived) continue
-    const id = asInt(row.product_id)
-    const quantity = asInt(row.quantity)
-    const minimum = row.minimum == null || row.minimum === "" ? null : asInt(row.minimum)
-    if (id == null || quantity == null || (row.minimum != null && row.minimum !== "" && minimum == null)) {
-      return { ...failed, queueError: production.error }
-    }
-    shelfLevels.push({ id, name: product.name, quantity, minimum })
+  const recentOrders: PanelRecentOrder[] = []
+  for (const row of recentRows.slice(0, 8)) {
+    const id = asInt(row.id)
+    if (id == null || !isOrderStatus(row.status)) continue
+    const lines = linesByOrder.get(id) ?? []
+    const priced = priceOrder({
+      lines: lines.map((line) => ({ quantity: line.quantity, unitPriceCents: line.unitPriceCents })),
+      reaisCents: row.discount_kind === "reais" ? asInt(row.discount_cents) : null,
+      basisPoints: row.discount_kind === "percent" ? asInt(row.discount_bps) : null,
+    })
+    const totalCents = priced.ok ? priced.totalCents : 0
+    const paidCents = receivedCents(paidByOrder.get(id) ?? [])
+    recentOrders.push({
+      id,
+      customerName: customerName(row.customers),
+      confirmedLabel: row.confirmed_at ? formatConfirmedAt(row.confirmed_at) : "—",
+      totalCents,
+      chip: panelRecentOrderChip({
+        status: row.status,
+        totalCents,
+        paidCents,
+        lines,
+      }),
+    })
   }
 
   const queue: PanelQueueItem[] = production.error
     ? []
-    : production.queue.map((line) => ({
+    : production.queue.slice(0, 6).map((line) => ({
       key: `${line.kind}-${line.id}`,
       href: line.orderId == null ? "/producao" : `/pedidos/${line.orderId}`,
       title: line.productName,
-      detail: line.kind === "replenishment" ? "Reposição" : `Pedido de ${line.customerName ?? "Cliente"}`,
+      quantity: line.quantity,
       status: line.status,
     }))
 
   return {
-    figures: panelFigures({
-      start: window.start,
-      end: window.end,
-      orders,
-      payments,
-      filamentPurchases,
-      supplyPurchases,
-      looseExpenses,
-    }),
+    month,
+    figures,
+    changes,
+    dailySeries,
     queue,
+    recentOrders,
     birthdays: upcomingBirthdays(people, shopCalendarDate(now)),
-    shortages: [
-      ...skuShortages,
-      ...shelfLevels.flatMap((shelf) => {
-        const [below] = shelvesBelowMinimum([shelf])
-        if (!below) return []
-        return [{
-          key: `prateleira-${shelf.id}`,
-          kind: "Prateleira" as const,
-          name: below.name,
-          quantity: below.quantity,
-          minimum: below.minimum,
-        }]
-      }),
-    ],
     error: null,
     queueError: production.error,
   }

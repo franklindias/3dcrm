@@ -1,62 +1,161 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import {
+  parseProductPart,
+  parseShelfDrawer,
+  productPartHref,
+  productShelfCloseHref,
+  type ProductDetailParams,
+  type ProductPart,
+} from "@/app/(loja)/produtos/query"
 import { ProductForm } from "@/app/(loja)/produtos/product-form"
-import { ShelfPanel } from "@/app/(loja)/produtos/shelf-panel"
+import { ProductFiles } from "@/app/(loja)/produtos/product-files"
+import { ShelfAdjustForm, ShelfMinimumForm, ShelfPanel } from "@/app/(loja)/produtos/shelf-panel"
 import { RecalculateForm } from "@/app/(loja)/produtos/recalculate-form"
 import { readProductDraft } from "@/app/(loja)/produtos/read"
+import { Card } from "@/components/card"
+import { Drawer } from "@/components/drawer"
+import { InertWhenDrawer } from "@/components/drawer-lock"
+import { PageHeader } from "@/components/page-header"
+import { SegmentedControl } from "@/components/segmented-control"
+import { StatusChip } from "@/components/status-chip"
+import { onlyStrings, pageTitle, usePageBody, useRouteSearch } from "@/lib/page"
 
-export async function ProductEditor({
+export function ProductEditor({
   productId,
   notice,
 }: {
   productId: number | null
   notice: string | null
 }) {
+  const searchParams = useRouteSearch()
+  return usePageBody(() => renderEditor(productId, notice, searchParams), [productId, notice, searchParams])
+}
+
+function sectionTabs(productId: number, params: Record<string, string | undefined>, availability: string) {
+  const base: { id: ProductPart; label: string; href: string }[] = [
+    { id: "composicao", label: "Composição", href: productPartHref(productId, params, "composicao") },
+    { id: "preco", label: "Preço", href: productPartHref(productId, params, "preco") },
+    { id: "arquivos", label: "Arquivos", href: productPartHref(productId, params, "arquivos") },
+  ]
+  if (availability === "for_sale") {
+    base.push({
+      id: "prateleira",
+      label: "Prateleira",
+      href: productPartHref(productId, params, "prateleira"),
+    })
+  }
+  return base
+}
+
+async function renderEditor(
+  productId: number | null,
+  notice: string | null,
+  raw: ReturnType<typeof useRouteSearch>,
+) {
+  const params = onlyStrings(raw) as ProductDetailParams
+  const part = parseProductPart(params.parte)
+  const shelfDrawer = part === "prateleira" ? parseShelfDrawer(params.gaveta) : null
   const read = await readProductDraft(productId)
   if (read.error) {
     return (
-      <article className="enter max-w-[720px]">
-        <h1 className="text-xl font-medium leading-snug text-ink">Produto</h1>
-        <p role="alert" className="mt-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {read.error}
-        </p>
+      <article className="enter">
+        <PageHeader title="Produto" />
+        <Card>
+          <p role="alert" className="text-sm text-failure">
+            {read.error}
+          </p>
+        </Card>
       </article>
     )
   }
   if (!read.draft) notFound()
 
   const { draft } = read
+  pageTitle(draft.title)
+  const detailParams: ProductDetailParams = { ok: params.ok }
+  const tabs = productId != null ? sectionTabs(productId, detailParams, draft.availability) : []
+  const shelfCloseHref = productId != null ? productShelfCloseHref(productId, detailParams) : "/produtos"
+  const formVisible = productId == null || part === "composicao" || part === "preco"
 
   return (
-    <article className="enter">
-      <Link href={draft.backHref} className="text-sm text-ink underline decoration-line underline-offset-4">
-        Voltar aos produtos
-      </Link>
-      <h1 className="mt-4 text-xl font-medium leading-snug text-balance text-ink">
-        {draft.title}
-      </h1>
+    <>
+    <InertWhenDrawer>
+    <article className={formVisible ? "enter pb-24" : "enter"}>
+      <p className="mb-4">
+        <Link href={draft.backHref} className="text-sm text-ink underline decoration-line underline-offset-4">
+          Voltar aos produtos
+        </Link>
+      </p>
+      <PageHeader
+        title={draft.title}
+        filters={
+          productId != null ? (
+            <SegmentedControl ariaLabel="Parte do produto" activeId={part} options={tabs} />
+          ) : undefined
+        }
+        actions={
+          draft.staleCost ? <StatusChip tone="attention">{draft.staleCost}</StatusChip> : undefined
+        }
+      />
       {notice ? (
-        <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
+        <p role="status" className="mb-4 rounded-[8px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
           {notice}
         </p>
       ) : null}
-      {draft.staleCost ? (
-        <p className="mt-4 inline-flex rounded-[6px] bg-attention-bg px-2 py-1 text-sm text-attention">{draft.staleCost}</p>
+      {draft.productId != null && draft.suggested && part === "composicao" ? (
+        <div className="mb-4">
+          <RecalculateForm productId={draft.productId} />
+        </div>
       ) : null}
-      {draft.productId != null && draft.suggested ? <RecalculateForm productId={draft.productId} /> : null}
-      <ProductForm
-        key={`${draft.productId ?? "novo"}:${draft.suggested ?? ""}:${draft.base}:${draft.filaments.map((line) => `${line.type}/${line.color}/${line.grams}`).join("|")}:${draft.packaging.map((line) => `${line.skuId}/${line.quantity}`).join("|")}`}
-        defaults={draft}
-      />
-      {draft.productId != null ? (
-        <ShelfPanel
-          productId={draft.productId}
-          availability={draft.availability}
-          quantity={draft.shelfQuantity}
-          minimum={draft.shelfMinimum}
-          archived={draft.archived}
+      {part === "composicao" || part === "preco" || productId == null ? (
+        <ProductForm
+          key={`${draft.productId ?? "novo"}:${part}:${draft.suggested ?? ""}`}
+          defaults={draft}
+          section={productId == null ? "all" : part === "preco" ? "preco" : "composicao"}
         />
       ) : null}
+      {part === "arquivos" && draft.productId != null ? (
+        <Card ariaLabelledby="arquivos-titulo">
+          <h2 id="arquivos-titulo" className="text-base font-medium text-ink">
+            Arquivos
+          </h2>
+          <div className="mt-4">
+            <ProductFiles productId={draft.productId} files={draft.files} />
+          </div>
+        </Card>
+      ) : null}
+      {part === "prateleira" && draft.productId != null ? (
+        <Card ariaLabelledby="prateleira-card-titulo">
+          <h2 id="prateleira-card-titulo" className="text-base font-medium text-ink">
+            Prateleira
+          </h2>
+          <div className="mt-4">
+            <ShelfPanel
+              productId={draft.productId}
+              availability={draft.availability}
+              quantity={draft.shelfQuantity}
+              minimum={draft.shelfMinimum}
+              archived={draft.archived}
+              detailParams={detailParams}
+            />
+          </div>
+        </Card>
+      ) : null}
     </article>
+    </InertWhenDrawer>
+    {shelfDrawer && draft.productId != null ? (
+      <Drawer
+        title={shelfDrawer === "ajuste" ? "Ajustar prateleira" : "Marcar mínimo"}
+        closeHref={shelfCloseHref}
+      >
+        {shelfDrawer === "ajuste" ? (
+          <ShelfAdjustForm productId={draft.productId} />
+        ) : (
+          <ShelfMinimumForm productId={draft.productId} minimum={draft.shelfMinimum} />
+        )}
+      </Drawer>
+    ) : null}
+    </>
   )
 }

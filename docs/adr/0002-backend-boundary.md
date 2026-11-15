@@ -1,16 +1,16 @@
-# ADR 0002 — Fronteira entre Vercel e Edge Functions
+# ADR 0002 — Fronteira entre a interface e as Edge Functions
 
 ## Status
 
-Aceita
+Aceita. A leitura deixou de ser feita em Server Component; ver [ADR 0006](0006-vite.md).
 
 ## Contexto
 
-Next.js na Vercel já consegue ler e gravar no Supabase. Concentrar toda escrita em Route Handlers deixaria a Edge Function sem função. Concentrar toda leitura em Edge Function deixaria a tela lenta e duplicaria o que o RLS já faz.
+O navegador já consegue ler e gravar no Supabase com o JWT de quem entrou. Concentrar toda escrita numa API da interface deixaria a Edge Function sem função. Concentrar toda leitura em Edge Function deixaria a tela lenta e duplicaria o que o RLS já faz.
 
 ## Decisão
 
-Leituras passam pelo cliente Supabase com o JWT do usuário, no Server Component. O RLS é a autorização.
+Leituras passam pelo cliente Supabase com o JWT do usuário, no navegador. O RLS é a autorização.
 
 Escritas de domínio passam por Edge Functions, chamadas com o JWT do usuário:
 
@@ -25,14 +25,14 @@ A função usa o JWT para inserir, de modo que o RLS continue valendo. A service
 
 Segredos:
 
-- `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` na Vercel.
+- `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` na interface. A chave anon é pública por desenho.
 - `ZERNIO_API_KEY` e a service role só nos secrets das Edge Functions.
-- A service role não existe no runtime da Vercel.
+- A service role não existe no navegador.
 
 Dinheiro é `bigint` em centavos. Taxas são `numeric`. Gramas são inteiros. Hora de máquina entra em minutos inteiros.
 
 ## Consequências
 
-A ficha do produto chama `pricing` a cada mudança relevante, com debounce, e mostra a última memória de cálculo bem-sucedida. Não há segunda implementação da fórmula no cliente nem em Server Action. Arquivo de produto sai por URL assinada. O bucket não é público.
+A ficha do produto chama `pricing` a cada mudança relevante, com debounce, e mostra a última memória de cálculo bem-sucedida. Não há segunda implementação da fórmula no navegador. Arquivo de produto sai por URL assinada. O bucket não é público.
 
 Um agente que precisar de um dado novo cria a policy de RLS junto com a tabela. Tabela exposta ao cliente sem policy não entra.

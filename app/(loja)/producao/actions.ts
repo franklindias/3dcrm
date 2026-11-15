@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -79,7 +78,7 @@ function parseQuantity(raw: string): number | null {
   return value
 }
 
-export async function sendLinesToQueue(
+export const sendLinesToQueue = clientAction(async function sendLinesToQueue(
   _state: ProductionFormState,
   formData: FormData,
 ): Promise<ProductionFormState> {
@@ -106,29 +105,87 @@ export async function sendLinesToQueue(
   refreshShop(orderIds)
   const next = returnPath(String(formData.get("return_to") ?? ""))
   redirect(`${next}?aviso=enviada`)
-}
+})
 
-export async function sendReplenishment(
+export const dispatchLines = clientAction(async function dispatchLines(
+  _state: ProductionFormState,
+  formData: FormData,
+): Promise<ProductionFormState> {
+  const printerId = parseId(String(formData.get("printer_id") ?? ""))
+  if (printerId == null) return { error: "Escolha a impressora." }
+  const pendingIds = formData.getAll("pending_id").map((value) => parseId(String(value)))
+  const waitingIds = formData.getAll("waiting_id").map((value) => parseId(String(value)))
+  if (pendingIds.some((id) => id == null) || waitingIds.some((id) => id == null)) {
+    return { error: "Escolha ao menos uma linha." }
+  }
+  const pending = pendingIds as number[]
+  const waiting = waitingIds as number[]
+  if (pending.length + waiting.length === 0) return { error: "Escolha ao menos uma linha." }
+  if (new Set([...pending, ...waiting]).size !== pending.length + waiting.length) {
+    return { error: "Essa linha já está na fila." }
+  }
+
+  const { supabase, accessToken } = await requireSession()
+  const headers = { Authorization: `Bearer ${accessToken}` }
+  if (pending.length > 0) {
+    const enqueued = await supabase.functions.invoke("production", {
+      body: { action: "enqueue", lineIds: pending },
+      headers,
+    })
+    if (enqueued.error) return { error: await invokeError(enqueued.error) }
+  }
+  for (const lineId of [...pending, ...waiting]) {
+    const started = await supabase.functions.invoke("production", {
+      body: { action: "start", lineId, printerId },
+      headers,
+    })
+    if (started.error) return { error: await invokeError(started.error) }
+  }
+
+  refreshShop([])
+  redirect("/producao?aba=fila&aviso=comecada")
+})
+
+export const sendReplenishment = clientAction(async function sendReplenishment(
   _state: ProductionFormState,
   formData: FormData,
 ): Promise<ProductionFormState> {
   const productId = parseId(String(formData.get("product_id") ?? ""))
   const quantity = parseQuantity(String(formData.get("quantity") ?? ""))
+  const printerId = parseId(String(formData.get("printer_id") ?? ""))
   if (productId == null) return { error: "Escolha um produto da loja." }
   if (quantity == null) return { error: "Informe a quantidade da reposição." }
+  if (printerId == null) return { error: "Escolha a impressora." }
 
   const { supabase, accessToken } = await requireSession()
+  const headers = { Authorization: `Bearer ${accessToken}` }
   const { data, error } = await supabase.functions.invoke("production", {
     body: { action: "replenish", productId, quantity },
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers,
   })
   if (error) return { error: await invokeError(error) }
 
-  refreshReplenishment(productIdOf(data))
-  redirect("/producao?aviso=reposicao")
-}
+  const replenishmentId = typeof data?.replenishmentId === "number"
+    ? data.replenishmentId
+    : Number(data?.replenishmentId)
+  if (!Number.isInteger(replenishmentId) || replenishmentId <= 0) {
+    refreshReplenishment(productIdOf(data))
+    return { error: "A reposição entrou na fila, mas não foi para a impressora. Comece a linha na aba Reposição." }
+  }
+  const started = await supabase.functions.invoke("production", {
+    body: { action: "startReplenishment", replenishmentId, printerId },
+    headers,
+  })
+  if (started.error) {
+    refreshReplenishment(productIdOf(data))
+    return { error: await invokeError(started.error) }
+  }
 
-export async function startLine(
+  refreshReplenishment(productIdOf(data))
+  redirect("/producao?aba=reposicao&aviso=comecada")
+})
+
+export const startLine = clientAction(async function startLine(
   _state: ProductionFormState,
   formData: FormData,
 ): Promise<ProductionFormState> {
@@ -145,7 +202,7 @@ export async function startLine(
     })
     if (error) return { error: await invokeError(error) }
     refreshReplenishment(productIdOf(data))
-    redirect("/producao?aviso=comecada")
+    redirect(shopReturn(formData, "comecada"))
   }
 
   const { supabase, accessToken } = await requireSession()
@@ -157,8 +214,8 @@ export async function startLine(
 
   const orderId = typeof data?.orderId === "number" ? data.orderId : Number(data?.orderId)
   refreshShop(Number.isInteger(orderId) && orderId > 0 ? [orderId] : [])
-  redirect("/producao?aviso=comecada")
-}
+  redirect(shopReturn(formData, "comecada"))
+})
 
 async function closeLine(
   formData: FormData,
@@ -207,21 +264,27 @@ async function closeLine(
     ? data.warnings.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
     : []
   if (warnings.length > 0) {
-    redirect(`/producao?aviso=saldo&texto=${encodeURIComponent(warnings.join(" "))}`)
+    const aba = formData.get("aba") === "reposicao" ? "&aba=reposicao" : ""
+    redirect(`/producao?aviso=saldo&texto=${encodeURIComponent(warnings.join(" "))}${aba}`)
   }
-  redirect(`/producao?aviso=${notice}`)
+  redirect(shopReturn(formData, notice))
 }
 
-export async function completeLine(
+function shopReturn(formData: FormData, notice: string): string {
+  const aba = formData.get("aba") === "reposicao" ? "&aba=reposicao" : ""
+  return `/producao?aviso=${notice}${aba}`
+}
+
+export const completeLine = clientAction(async function completeLine(
   _state: ProductionFormState,
   formData: FormData,
 ): Promise<ProductionFormState> {
   return closeLine(formData, "complete", "concluida")
-}
+})
 
-export async function failLine(
+export const failLine = clientAction(async function failLine(
   _state: ProductionFormState,
   formData: FormData,
 ): Promise<ProductionFormState> {
   return closeLine(formData, "fail", "falha")
-}
+})

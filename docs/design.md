@@ -1,8 +1,8 @@
 # Interface
 
-A casca é um painel de operação: sidebar, header e uma área de trabalho. A lei visual é a skill `minimalist-ui` (cor, borda, botão, ícone). O tipo do painel, da entrada e do estado vazio está neste arquivo: IBM Plex Sans e IBM Plex Mono, sem serifa. Este arquivo fixa o que a skill, escrita para página editorial, não decide sozinha.
+A casca é um painel de operação: sidebar, header e uma área de trabalho. Tipo, cor, borda e botão estão neste arquivo: IBM Plex Sans e IBM Plex Mono, sem serifa.
 
-Ao construir ou alterar UI, carregue `minimalist-ui` e siga este arquivo quando os dois divergirem em tipo, densidade, movimento ou layout de aplicação.
+Ao construir ou alterar UI, siga este arquivo. `frontend-design` entra ao desenhar ou refazer uma tela, sem trocar a casca já fixada.
 
 ## Caráter
 
@@ -43,7 +43,7 @@ A primeira visita segue `prefers-color-scheme`. O header alterna claro e escuro 
 
 Os pastéis de estado continuam claros nos dois temas, com o texto escuro da tabela de cima, para o contraste valer em cima do chip.
 
-Tipo, via `next/font`. A skill pede serifa no título e Geist na interface; neste painel isso não vale.
+Tipo, via `next/font`. Sem serifa no painel.
 
 - Título de página: IBM Plex Sans, cerca de 20 px, peso médio
 - Menu, tabelas e botões: IBM Plex Sans
@@ -59,8 +59,9 @@ Tipo, via `next/font`. A skill pede serifa no título e Geist na interface; nest
 | 3D CRM           |  Pedidos                      conta  |
 |                  |--------------------------------------|
 | Painel           |                                      |
-| Produtos         |   título da página                   |
-| Orçamentos       |   conteúdo                           |
+| Fluxo            |   título da página                   |
+| Produtos         |   conteúdo                           |
+| Orçamentos       |                                      |
 | Pedidos          |                                      |
 | Produção         |                                      |
 | Estoque          |                                      |
@@ -84,7 +85,23 @@ A sidebar inteira fica visível para o único usuário.
 
 **Painel.** Uma grelha assimétrica, cartões com `1px solid #EAEAEA`, raio 8 px, padding 24 px. Os números grandes são vendido, recebido, a receber e gastos do período. Abaixo, a fila de hoje, aniversariantes e os mínimos de insumo e de prateleira. Sem gráfico decorativo. Um período (hoje, 7 dias, mês) troca os quatro números.
 
-**Listas** (produtos, pedidos, clientes, filamentos, gastos). Tabela de largura cheia, fio entre as linhas, sem cartão por linha. Cabeçalho em texto secundário. Dinheiro alinhado à direita em mono.
+**Listas** (produtos, pedidos, orçamentos, produção, estoque, clientes, gastos). Toda lista segue o mesmo contrato. A consulta leva busca, filtros, ordem e página. A resposta leva as linhas da página, o total e os filtros ativos. O tamanho da página é 20 (`LIST_PAGE_SIZE` em `lib/list.ts`). Busca em branco não remove linhas. A página, a aba e os filtros ficam no endereço.
+
+A faixa de cima, nesta ordem:
+
+1. Título e ação principal (`PageHeader`). A ação frequente abre drawer ou página. Segmentos de situação (abas da lista) ficam no cabeçalho.
+2. Filtros logo abaixo do cabeçalho: busca por texto e, quando a seção tiver, um recorte extra (período, aniversário, custo). Enviar a busca volta para a página 1 e conserva a situação. Cada filtro ativo vira um chip removível, com "Limpar todos".
+3. Faixa de resumo, se a lista tiver total em dinheiro ou quantidade.
+4. Tabela de largura cheia, fio entre as linhas, sem cartão por linha. Cabeçalho em texto secundário, 13 px, linha perto de 40 px. Cabeçalho de coluna ordenável troca crescente e decrescente no endereço. Dinheiro alinhado à direita em mono. A linha abre o registro.
+5. Paginação (`ListPagination`): intervalo "início–fim de total" em mono e os links Anterior e Seguinte. A página fora do total volta para a última página válida.
+
+Enquanto a lista carrega, o título, os filtros e a ação principal ficam no lugar. O skeleton (classe `.skeleton`) cobre o resumo e as linhas, que são o que muda com a consulta. O texto "Carregando…" fica só para leitor de tela. Sem stagger, sem sombra. `prefers-reduced-motion: reduce` deixa o skeleton parado.
+
+Uma lista nova usa `listPage` e `ListPagination`. O skeleton fica no resumo e nas linhas. Não inventa outra barra, outro tamanho de página nem outro texto de "carregando" no lugar da tabela.
+
+**Fluxo.** Quadro do orçamento até a entrega. Cada cartão é um orçamento em aberto ou um pedido. Seis colunas, nesta ordem: orçamento, aguardando impressão, imprimindo, manipulação, pronto, entregue. A rolagem é de cada coluna; o quadro rola na horizontal quando as seis não cabem. O cartão abre o orçamento ou o pedido. Atrasado é entrega anterior a hoje. Em risco é entrega hoje ou amanhã. A coluna de manipulação fica vazia: a linha gravada vai de produzindo para pronto, sem etapa intermediária.
+
+**Produção.** Duas abas no cabeçalho: Fila e Reposição. A fila é um quadro de três colunas (para imprimir, produzindo, pronto). O que ainda não está numa máquina fica num cartão por pedido, com as peças em linhas alinhadas, do mais atrasado para o que tem prazo folgado. O que está na máquina é um cartão só. O tempo mostrado é a estimativa do produto vezes a quantidade. Atrasado é entrega anterior a hoje. Em risco é entrega hoje ou amanhã. A seleção termina numa impressora. A reposição da prateleira fica na outra aba.
 
 **Produto.** Formulário numa coluna de no máximo 720 px. A memória de cálculo fica ao lado no desktop e abaixo no celular, em superfície branca com fio. O preço sugerido é dinheiro, em IBM Plex Mono com algarismos tabulares. Os arquivos ficam nessa mesma ficha.
 

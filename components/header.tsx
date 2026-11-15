@@ -1,10 +1,9 @@
 "use client"
 
 import { List } from "@phosphor-icons/react"
-import { sectionFromPath } from "@/lib/sections"
-import { signOut } from "@/app/(loja)/actions"
-import { ThemeToggle } from "@/components/theme-toggle"
-import { usePathname } from "next/navigation"
+import { AttentionBell } from "@/components/attention-bell"
+import { GlobalSearch } from "@/components/global-search"
+import { UserMenu } from "@/components/user-menu"
 
 export function Header({
   email,
@@ -17,13 +16,10 @@ export function Header({
   menuOpen: boolean
   onToggleMenu: () => void
 }) {
-  const pathname = usePathname()
-  const title = sectionFromPath(pathname)?.label ?? "3D CRM"
-
   return (
     <header
       inert={locked ? true : undefined}
-      className="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface ps-[max(0.5rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))]"
+      className="relative z-40 flex h-[52px] min-w-0 shrink-0 items-center gap-2 border-b border-line bg-surface ps-[max(0.5rem,env(safe-area-inset-left))] pe-[max(0.75rem,env(safe-area-inset-right))]"
     >
       <button
         type="button"
@@ -35,19 +31,11 @@ export function Header({
       >
         <List size={16} weight="bold" aria-hidden="true" />
       </button>
-      <p className="min-w-0 flex-1 truncate ps-2 text-sm text-ink min-[720px]:ps-4">{title}</p>
-      <ThemeToggle />
-      <p translate="no" title={email} className="min-w-0 max-w-[9rem] truncate text-sm text-muted min-[720px]:max-w-[16rem]">
-        {email}
-      </p>
-      <form action={signOut}>
-        <button
-          type="submit"
-          className="inline-flex h-11 shrink-0 items-center px-2 text-sm text-muted hover:text-ink"
-        >
-          Sair
-        </button>
-      </form>
+      <GlobalSearch />
+      <div className="ms-auto flex shrink-0 items-center gap-1">
+        <AttentionBell />
+        <UserMenu email={email} />
+      </div>
     </header>
   )
 }

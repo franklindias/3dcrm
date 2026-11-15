@@ -10,6 +10,7 @@ import {
   type QuoteRefusal,
   type ShopRates,
 } from "../_shared/pricing.ts"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 
 const knownErrors = [
   "Entre de novo para salvar o produto.",
@@ -76,7 +77,7 @@ type Command = z.infer<typeof requestBody>
 type DbError = { message: string }
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
 function publicMessage(message: string, fallback: string): string {
@@ -645,6 +646,8 @@ async function markProducts(supabase: SupabaseClient, productIds: number[]): Pro
 }
 
 Deno.serve(async (req) => {
+  const options = preflight(req)
+  if (options) return options
   if (req.method !== "POST") return json({ error: "Confira nome, composição e impressora." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""

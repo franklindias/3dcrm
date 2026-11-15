@@ -1,9 +1,15 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { useDrawerFooterElement } from "@/components/drawer"
+import { DockItem } from "@/app/(loja)/pedidos/order-action-bar"
 import { saveOrder, type OrderFormState } from "@/app/(loja)/pedidos/actions"
+import { searchCustomers, searchProducts, type CustomerHit } from "@/app/(loja)/pedidos/lookup"
 import { MONTHS } from "@/app/(loja)/clientes/months"
 import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
+import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import type { OrderProduct } from "@/app/(loja)/pedidos/read"
 import {
   centsToReaisInput,
@@ -35,9 +41,167 @@ type OrderFormProps = {
   filesByProduct: Record<string, { id: number; name: string }[]>
   discountKind: "reais" | "percent"
   discountValue: string
+  promisedOn?: string
   confirmable: boolean
   receivedCents?: number
   sealed?: boolean
+  cards?: boolean
+  embedded?: boolean
+  dockActions?: boolean
+  showConfirmButton?: boolean
+  pageBar?: boolean
+  formId?: string
+}
+
+function FormSection({
+  title,
+  titleId,
+  ruled = true,
+  children,
+}: {
+  title: string
+  titleId: string
+  ruled?: boolean
+  children: ReactNode
+}) {
+  return (
+    <fieldset className={ruled ? "mt-6 flex flex-col gap-4 border-t border-line pt-6" : "flex flex-col gap-4"}>
+      <legend id={titleId} className="text-base text-ink">
+        {title}
+      </legend>
+      {children}
+    </fieldset>
+  )
+}
+
+function AsyncPicker({
+  id,
+  label,
+  placeholder,
+  empty,
+  query,
+  onPick,
+  selected,
+  onClear,
+}: {
+  id: string
+  label: string
+  placeholder: string
+  empty: string
+  query: (text: string) => Promise<{ id: string; label: string; hint: string }[]>
+  onPick: (id: string, label: string) => void
+  selected: string | null
+  onClear: () => void
+}) {
+  const listId = useId()
+  const [text, setText] = useState("")
+  const [hits, setHits] = useState<{ id: string; label: string; hint: string }[]>([])
+  const [status, setStatus] = useState<"idle" | "loading" | "empty" | "ready" | "error">("idle")
+  const [open, setOpen] = useState(false)
+  const generation = useRef(0)
+
+  useEffect(() => {
+    const trimmed = text.trim()
+    if (trimmed.length < 2) {
+      setHits([])
+      setStatus("idle")
+      setOpen(false)
+      return
+    }
+    const ticket = ++generation.current
+    setStatus("loading")
+    setOpen(true)
+    const handle = window.setTimeout(() => {
+      query(trimmed)
+        .then((next) => {
+          if (ticket !== generation.current) return
+          setHits(next)
+          setStatus(next.length === 0 ? "empty" : "ready")
+        })
+        .catch(() => {
+          if (ticket !== generation.current) return
+          setHits([])
+          setStatus("error")
+        })
+    }, 250)
+    return () => window.clearTimeout(handle)
+  }, [text, query])
+
+  if (selected) {
+    return (
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-ink">{selected}</p>
+        <button
+          type="button"
+          className="text-sm text-ink underline decoration-line underline-offset-4"
+          onClick={() => {
+            setText("")
+            onClear()
+          }}
+        >
+          Trocar
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex flex-col gap-2">
+      <label htmlFor={id} className="text-sm text-ink">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="search"
+        value={text}
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        placeholder={placeholder}
+        onChange={(event) => setText(event.target.value)}
+        className="field"
+      />
+      {open ? (
+        <div id={listId} role="listbox" className="rounded-[6px] border border-line bg-surface">
+          {status === "loading" ? (
+            <p role="status" className="px-3 py-2 text-sm text-muted">
+              Buscando…
+            </p>
+          ) : null}
+          {status === "error" ? (
+            <p role="alert" className="px-3 py-2 text-sm text-failure">
+              Não foi possível buscar agora. Tente de novo.
+            </p>
+          ) : null}
+          {status === "empty" ? (
+            <p role="status" className="px-3 py-2 text-sm text-muted">
+              {empty}
+            </p>
+          ) : null}
+          {status === "ready"
+            ? hits.map((hit) => (
+                <button
+                  key={hit.id}
+                  type="button"
+                  role="option"
+                  className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-canvas"
+                  onClick={() => {
+                    onPick(hit.id, hit.label)
+                    setOpen(false)
+                    setText("")
+                  }}
+                >
+                  <span className="min-w-0 truncate text-ink">{hit.label}</span>
+                  <span className="shrink-0 text-xs text-muted">{hit.hint}</span>
+                </button>
+              ))
+            : null}
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 function parseQuantity(raw: string): number | null {
@@ -49,23 +213,33 @@ function parseQuantity(raw: string): number | null {
 
 export function OrderForm({
   orderId,
-  customers,
+  customers: _customers,
   products,
   customer,
   lines: initialLines,
   filesByProduct,
   discountKind,
   discountValue,
+  promisedOn: initialPromisedOn = "",
   confirmable,
   receivedCents = 0,
   sealed = false,
+  embedded = false,
+  dockActions = false,
+  showConfirmButton = true,
+  pageBar = false,
+  formId = "pedido-form",
 }: OrderFormProps) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(saveOrder, null)
-  const [mode, setMode] = useState<"existing" | "new">(customers.length === 0 ? "new" : "existing")
+  const [mode, setMode] = useState<"existing" | "new">("existing")
   const [customerId, setCustomerId] = useState(customer?.id ?? "")
+  const [customerLabel, setCustomerLabel] = useState<string | null>(null)
+  const [catalog, setCatalog] = useState<OrderProduct[]>(products)
+  const [files, setFiles] = useState(filesByProduct)
   const [lines, setLines] = useState<OrderFormLine[]>(initialLines)
   const [kind, setKind] = useState(discountKind)
   const [discount, setDiscount] = useState(discountValue)
+  const [promisedOn, setPromisedOn] = useState(initialPromisedOn)
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [day, setDay] = useState("")
@@ -73,19 +247,20 @@ export function OrderForm({
   const nextKey = useRef(initialLines.length + 1)
   const alertRef = useRef<HTMLParagraphElement>(null)
   const nameId = useId()
+  const footerSlot = useDrawerFooterElement()
 
   useEffect(() => {
     if (state?.error) alertRef.current?.focus()
   }, [state])
 
   const priced = useMemo(() => {
-    if (lines.length === 0) return { ok: false as const, message: "Inclua ao menos uma linha." }
+    if (lines.length === 0) return { ok: false as const, message: "Inclua ao menos um produto do pedido." }
     const pricedLines = []
     for (const line of lines) {
       const quantity = parseQuantity(line.quantity)
       const unitPriceCents = parseReaisToCents(line.price)
-      if (quantity == null) return { ok: false as const, message: "Informe a quantidade da linha." }
-      if (unitPriceCents == null) return { ok: false as const, message: "Informe o preço da linha." }
+      if (quantity == null) return { ok: false as const, message: "Informe a quantidade do produto." }
+      if (unitPriceCents == null) return { ok: false as const, message: "Informe o preço do produto." }
       pricedLines.push({ quantity, unitPriceCents })
     }
     const reaisCents = kind === "reais" ? (discount.trim() ? parseReaisToCents(discount) : 0) : null
@@ -107,20 +282,103 @@ export function OrderForm({
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)))
   }
 
+  const searchCustomersQuery = useMemo(
+    () => async (text: string) => {
+      const hits = await searchCustomers(text)
+      return hits.map((hit: CustomerHit) => ({ id: hit.id, label: hit.name, hint: hit.phone }))
+    },
+    [],
+  )
+
+  const searchProductsQuery = useMemo(
+    () => async (text: string) => {
+      const hits = await searchProducts(text)
+      setCatalog((current) => {
+        const known = new Map(current.map((item) => [item.id, item]))
+        for (const hit of hits) known.set(hit.id, hit)
+        return [...known.values()]
+      })
+      return hits.map((hit) => ({
+        id: String(hit.id),
+        label: hit.name,
+        hint: hit.baseCents == null ? "" : formatCents(hit.baseCents),
+      }))
+    },
+    [],
+  )
+
   function chooseProduct(key: string, productId: string) {
-    const product = products.find((item) => String(item.id) === productId)
+    const product = catalog.find((item) => String(item.id) === productId)
     updateLine(key, {
       productId,
       productName: product?.name ?? "",
       price: product?.baseCents != null ? centsToReaisInput(product.baseCents) : "",
     })
+    const numericId = Number(productId)
+    if (!Number.isInteger(numericId) || numericId <= 0 || files[productId]) return
+    void readProductFileLinks([numericId]).then((read) => {
+      if (read.error || !read.links[productId]) return
+      setFiles((current) => ({ ...current, ...read.links }))
+    })
   }
 
+  const outsideForm = Boolean(footerSlot) || pageBar
+  const saveButton = sealed ? null : (
+    <button
+      type="submit"
+      form={outsideForm ? formId : undefined}
+      name="acao"
+      value="salvar"
+      className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
+      disabled={pending}
+    >
+      {pending ? "Salvando…" : orderId == null ? "Salvar rascunho" : "Salvar pedido"}
+    </button>
+  )
+  const confirmButton = sealed || !(confirmable && showConfirmButton) ? null : (
+    <button
+      type="submit"
+      form={outsideForm ? formId : undefined}
+      name="acao"
+      value="confirmar"
+      className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
+      disabled={pending}
+      aria-busy={pending}
+    >
+      {pending ? "Confirmando…" : "Confirmar pedido"}
+    </button>
+  )
+  const formError = state?.error ? (
+    <p
+      ref={alertRef}
+      tabIndex={-1}
+      role="alert"
+      className="rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
+    >
+      {state.error}
+    </p>
+  ) : null
+  const actions = (
+    <>
+      {formError}
+      {saveButton || confirmButton ? (
+        <div className={footerSlot ? "flex flex-wrap gap-3" : "flex flex-wrap gap-3 border-t border-line pt-6"}>
+          {saveButton}
+          {confirmButton}
+        </div>
+      ) : null}
+    </>
+  )
+
   return (
-    <form action={action} className="mt-8 flex max-w-[720px] flex-col gap-8">
+    <form
+      id={formId}
+      action={action}
+      className={embedded ? "flex flex-col" : "flex max-w-[40rem] flex-col"}
+    >
       {orderId != null ? <input type="hidden" name="order_id" value={orderId} /> : null}
-      <fieldset className="flex flex-col gap-4">
-        <legend className="text-base text-ink">Cliente</legend>
+      {dockActions ? <input type="hidden" name="voltar" value="lista" /> : null}
+      <FormSection title="Cliente" titleId={`${nameId}-cliente-titulo`} ruled={false}>
         {customer ? (
           <>
             <input type="hidden" name="customer_mode" value="existing" />
@@ -152,25 +410,25 @@ export function OrderForm({
               </label>
             </div>
             {mode === "existing" ? (
-              <div className="flex flex-col gap-2">
-                <label htmlFor={`${nameId}-cliente`} className="text-sm text-ink">
-                  Nome
-                </label>
-                <select
+              <>
+                <input type="hidden" name="customer_id" value={customerId} />
+                <AsyncPicker
                   id={`${nameId}-cliente`}
-                  name="customer_id"
-                  value={customerId}
-                  onChange={(event) => setCustomerId(event.target.value)}
-                  className="field"
-                >
-                  <option value="">Escolha</option>
-                  {customers.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} · {item.phone}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  label="Cliente já cadastrado"
+                  placeholder="Nome ou telefone"
+                  empty="Nenhum cliente com esse nome ou telefone."
+                  query={searchCustomersQuery}
+                  selected={customerLabel}
+                  onPick={(id, label) => {
+                    setCustomerId(id)
+                    setCustomerLabel(label)
+                  }}
+                  onClear={() => {
+                    setCustomerId("")
+                    setCustomerLabel(null)
+                  }}
+                />
+              </>
             ) : (
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
@@ -248,27 +506,40 @@ export function OrderForm({
             )}
           </>
         )}
+      </FormSection>
+
+      <fieldset className="mt-6 flex flex-col gap-2 border-t border-line pt-6">
+        <legend className="text-base text-ink">Entrega</legend>
+        <label htmlFor={`${nameId}-entrega`} className="text-sm text-ink">
+          Data prevista
+        </label>
+        <input
+          id={`${nameId}-entrega`}
+          name="promised_on"
+          type="date"
+          value={promisedOn}
+          onChange={(event) => setPromisedOn(event.target.value)}
+          readOnly={sealed}
+          className="field"
+        />
+        <p className="text-sm text-muted">Opcional. O dia em que a peça deve sair.</p>
       </fieldset>
 
-      <fieldset className="flex flex-col gap-4">
-        <legend className="text-base text-ink">Linhas</legend>
-        {products.length === 0 ? (
-          <p className="text-sm text-muted">Nenhum produto ainda. Cadastre a primeira peça para calcular o preço.</p>
-        ) : null}
+      <FormSection title="Produtos do pedido" titleId={`${nameId}-linhas-titulo`}>
         {lines.map((line, index) => {
-          const product = products.find((item) => String(item.id) === line.productId)
-          const files = filesByProduct[line.productId] ?? []
+          const product = catalog.find((item) => String(item.id) === line.productId)
+          const lineFiles = files[line.productId] ?? []
           return (
             <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
               <div className="flex items-center justify-between gap-4">
-                <p className="text-sm text-ink">Linha {index + 1}</p>
+                <p className="text-sm text-ink">{line.productName || `Produto ${index + 1}`}</p>
                 {line.locked || sealed ? null : (
                   <button
                     type="button"
                     className="text-sm text-ink underline decoration-line underline-offset-4"
                     onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}
                   >
-                    Remover linha
+                    Remover produto
                   </button>
                 )}
               </div>
@@ -278,8 +549,7 @@ export function OrderForm({
                   <input type="hidden" name="line_product" value={line.productId} />
                   <input type="hidden" name="line_quantity" value={line.quantity} />
                   <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                  <p className="text-sm text-ink">{line.productName}</p>
-                  <p className="font-mono text-sm text-ink">Quantidade {line.quantity}</p>
+                  <p className="font-mono text-sm tabular-nums text-ink">{line.quantity} un.</p>
                   {line.fromShelf ? (
                     <p className="text-sm text-[#346538]">Atendida pelo estoque</p>
                   ) : null}
@@ -289,33 +559,26 @@ export function OrderForm({
                 <>
                   <input type="hidden" name="line_id" value={line.id ?? ""} />
                   <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                  <div className="flex flex-col gap-2">
-                    <label htmlFor={`${nameId}-produto-${line.key}`} className="text-sm text-ink">
-                      Produto
-                    </label>
-                    <select
+                  <input type="hidden" name="line_product" value={line.productId} />
+                  {sealed ? (
+                    <p className="text-sm text-ink">{line.productName}</p>
+                  ) : (
+                    <AsyncPicker
                       id={`${nameId}-produto-${line.key}`}
-                      name="line_product"
-                      value={line.productId}
-                      onChange={(event) => chooseProduct(line.key, event.target.value)}
-                      disabled={sealed}
-                      className="field"
-                    >
-                      <option value="">Escolha</option>
-                      {products.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                          {item.baseCents == null ? "" : ` — ${formatCents(item.baseCents)}`}
-                          {item.staleCost ? ` — ${item.staleCost}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {product?.staleCost ? (
-                      <p className="text-sm text-attention">
-                        <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
-                      </p>
-                    ) : null}
-                  </div>
+                      label="Produto"
+                      placeholder="Nome do produto"
+                      empty="Nenhum produto com esse nome."
+                      query={searchProductsQuery}
+                      selected={line.productName || null}
+                      onPick={(id) => chooseProduct(line.key, id)}
+                      onClear={() => updateLine(line.key, { productId: "", productName: "", price: "" })}
+                    />
+                  )}
+                  {product?.staleCost ? (
+                    <p className="text-sm text-attention">
+                      <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
+                    </p>
+                  ) : null}
                   <div className="grid gap-4 min-[720px]:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <label htmlFor={`${nameId}-quantidade-${line.key}`} className="text-sm text-ink">
@@ -364,7 +627,7 @@ export function OrderForm({
                   />
                 </div>
               ) : null}
-              {files.length > 0 ? <DownloadFiles files={files} /> : null}
+              {lineFiles.length > 0 ? <DownloadFiles files={lineFiles} /> : null}
             </div>
           )
         })}
@@ -381,15 +644,14 @@ export function OrderForm({
             ])
           }}
         >
-          Incluir linha
+          Incluir produto
         </button>
         )}
-      </fieldset>
+      </FormSection>
 
-      <fieldset className="flex flex-col gap-4">
-        <legend className="text-base text-ink">Desconto</legend>
+      <FormSection title="Desconto" titleId={`${nameId}-desconto-titulo`}>
         <p id={`${nameId}-desconto`} className="text-sm text-muted">
-          Um só, em reais ou em porcentagem. A porcentagem incide sobre a soma das linhas.
+          Um só, em reais ou em porcentagem. A porcentagem incide sobre a soma dos produtos do pedido.
         </p>
         <div className="flex flex-col gap-2">
           <label className="flex items-center gap-2 text-sm text-ink">
@@ -437,61 +699,41 @@ export function OrderForm({
             className="field font-mono"
           />
         </div>
-      </fieldset>
+      </FormSection>
 
       <dl className="border-t border-line text-sm" aria-live="polite">
         <div className="flex justify-between gap-4 border-b border-line py-3">
           <dt className="text-muted">Soma</dt>
-          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.linesCents) : "—"}</dd>
+          <dd className="font-mono tabular-nums text-ink">{priced.ok ? formatCents(priced.linesCents) : "—"}</dd>
         </div>
         <div className="flex justify-between gap-4 border-b border-line py-3">
           <dt className="text-muted">Desconto</dt>
-          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.discountCents) : "—"}</dd>
+          <dd className="font-mono tabular-nums text-ink">{priced.ok ? formatCents(priced.discountCents) : "—"}</dd>
         </div>
-        <div className="flex justify-between gap-4 border-b border-line py-3">
+        <div className="flex items-baseline justify-between gap-4 py-4">
           <dt className="text-ink">Total</dt>
-          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
+          <dd className="font-mono text-2xl tabular-nums text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
         </div>
       </dl>
 
       {priced.ok ? null : (
         <p className="text-sm text-muted">{priced.message}</p>
       )}
-      {state?.error ? (
-        <p
-          ref={alertRef}
-          tabIndex={-1}
-          role="alert"
-          className="rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
-        >
-          {state.error}
-        </p>
-      ) : null}
 
-      {sealed ? null : (
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="submit"
-          name="acao"
-          value="salvar"
-          className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
-          disabled={pending}
-        >
-          {pending ? "Salvando…" : orderId == null ? "Salvar rascunho" : "Salvar pedido"}
-        </button>
-        {confirmable ? (
-          <button
-            type="submit"
-            name="acao"
-            value="confirmar"
-            className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
-            disabled={pending}
-            aria-busy={pending}
-          >
-            {pending ? "Confirmando…" : "Confirmar pedido"}
-          </button>
-        ) : null}
-      </div>
+      {pageBar ? (
+        <>
+          {formError ? (
+            <DockItem order={0} align="start">
+              {formError}
+            </DockItem>
+          ) : null}
+          {saveButton ? <DockItem order={20}>{saveButton}</DockItem> : null}
+          {confirmButton ? <DockItem order={30}>{confirmButton}</DockItem> : null}
+        </>
+      ) : dockActions && footerSlot ? (
+        createPortal(actions, footerSlot)
+      ) : dockActions ? null : (
+        actions
       )}
     </form>
   )

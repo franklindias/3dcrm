@@ -55,12 +55,12 @@ function Submit({ pending, label, pendingLabel }: { pending: boolean; label: str
   )
 }
 
-export function PurchaseForm({ today }: { today: string }) {
+export function PurchaseForm({ today, returnTo }: { today: string; returnTo?: string }) {
   const [state, action, pending] = useActionState<InsumoFormState, FormData>(purchaseSkuAction, null)
 
   return (
-    <form action={action} className="mt-8 flex max-w-[720px] flex-col gap-4">
-      <h2 className="text-sm text-ink">Comprar insumo</h2>
+    <form action={action} className="flex flex-col gap-4">
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       <div className="flex flex-col gap-2">
         <label htmlFor="compra-nome" className="text-sm text-ink">
           Insumo
@@ -122,13 +122,13 @@ export function PurchaseForm({ today }: { today: string }) {
   )
 }
 
-export function AdjustForm({ skus }: { skus: SkuOption[] }) {
+export function AdjustForm({ skus, returnTo }: { skus: SkuOption[]; returnTo?: string }) {
   const [state, action, pending] = useActionState<InsumoFormState, FormData>(adjustSkuAction, null)
   if (skus.length === 0) return null
 
   return (
-    <form action={action} className="mt-10 flex max-w-[720px] flex-col gap-4 border-t border-line pt-8">
-      <h2 className="text-sm text-ink">Ajustar quantidade</h2>
+    <form action={action} className="flex flex-col gap-4">
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       <div className="flex flex-col gap-2">
         <label htmlFor="ajuste-insumo" className="text-sm text-ink">
           Insumo
@@ -181,13 +181,13 @@ export function AdjustForm({ skus }: { skus: SkuOption[] }) {
   )
 }
 
-export function MinimumForm({ skus }: { skus: SkuOption[] }) {
+export function MinimumForm({ skus, returnTo }: { skus: SkuOption[]; returnTo?: string }) {
   const [state, action, pending] = useActionState<InsumoFormState, FormData>(setSkuMinimumAction, null)
   if (skus.length === 0) return null
 
   return (
-    <form action={action} className="mt-10 flex max-w-[720px] flex-col gap-4 border-t border-line pt-8">
-      <h2 className="text-sm text-ink">Marcar mínimo</h2>
+    <form action={action} className="flex flex-col gap-4">
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       <div className="grid gap-4 min-[720px]:grid-cols-2">
         <div className="flex flex-col gap-2">
           <label htmlFor="minimo-insumo" className="text-sm text-ink">

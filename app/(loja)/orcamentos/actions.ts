@@ -1,8 +1,8 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import { readQuote } from "@/app/(loja)/orcamentos/read"
 import { prepareCustomer, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 import { parsePercentToBasisPoints, parseReaisToCents } from "@/lib/money"
@@ -93,7 +93,24 @@ function quoteIdFromForm(formData: FormData): number | null | { error: string } 
   return quoteId
 }
 
-export async function saveQuote(_state: QuoteFormState, formData: FormData): Promise<QuoteFormState> {
+function listDestination(formData: FormData, quoteId: number, aviso: string, openQuote: boolean): string {
+  const params = new URLSearchParams()
+  const raw = String(formData.get("retorno") ?? "")
+  if (raw === "/orcamentos" || raw.startsWith("/orcamentos?")) {
+    const url = new URL(raw, "http://127.0.0.1")
+    if (url.pathname === "/orcamentos") {
+      url.searchParams.forEach((value, key) => {
+        if (key !== "aviso" && key !== "novo" && key !== "orcamento") params.append(key, value)
+      })
+    }
+  }
+  if (openQuote) params.set("orcamento", String(quoteId))
+  params.set("aviso", aviso)
+  const query = params.toString()
+  return query ? `/orcamentos?${query}` : "/orcamentos"
+}
+
+export const saveQuote = clientAction(async function saveQuote(_state: QuoteFormState, formData: FormData): Promise<QuoteFormState> {
   const acao = String(formData.get("acao") ?? "salvar")
   if (acao === "recusar") return rejectQuote(formData)
   if (acao !== "salvar" && acao !== "aceitar") return { error: "Não foi possível salvar o orçamento." }
@@ -170,10 +187,56 @@ export async function saveQuote(_state: QuoteFormState, formData: FormData): Pro
   revalidatePath("/pedidos")
   if (orderId) revalidatePath(`/pedidos/${orderId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
-  redirect(`/orcamentos/${savedId}?aviso=${acao === "aceitar" ? "aceito" : "salvo"}`)
-}
+  redirect(listDestination(formData, savedId, acao === "aceitar" ? "aceito" : "salvo", true))
+})
 
-async function rejectQuote(formData: FormData): Promise<QuoteFormState> {
+export const decideStoredQuote = clientAction(async function decideStoredQuote(
+  _state: QuoteFormState,
+  formData: FormData,
+): Promise<QuoteFormState> {
+  const acao = String(formData.get("acao") ?? "")
+  const quoteId = quoteIdFromForm(formData)
+  if (quoteId == null || typeof quoteId === "object") {
+    return { error: acao === "recusar" ? "Não foi possível recusar o orçamento." : "Não foi possível aceitar o orçamento." }
+  }
+  if (acao === "recusar") return rejectQuote(formData, false)
+  if (acao !== "aceitar") return { error: "Não foi possível aceitar o orçamento." }
+
+  const read = await readQuote(String(quoteId))
+  if (read.error || !read.quote) return { error: read.error ?? "Não foi possível aceitar o orçamento." }
+  if (read.quote.status !== "waiting") return { error: "Esse orçamento já foi respondido." }
+
+  const quote = read.quote
+  const { supabase, accessToken } = await requireSession()
+  const { data, error } = await supabase.functions.invoke("orders", {
+    body: {
+      action: "accept-quote",
+      quoteId,
+      customerId: Number(quote.customerId),
+      customer: null,
+      lines: quote.lines.map((line) => ({
+        productId: line.productId,
+        quantity: line.quantity,
+        unitPriceCents: line.unitPriceCents,
+      })),
+      reaisCents: quote.discountKind === "reais" ? quote.reaisCents ?? 0 : null,
+      basisPoints: quote.discountKind === "percent" ? quote.basisPoints ?? 0 : null,
+    },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível aceitar o orçamento.") }
+
+  const savedId = readId(data, "quoteId") ?? quoteId
+  const orderId = readId(data, "orderId")
+  if (orderId == null) return { error: "Não foi possível aceitar o orçamento." }
+  revalidatePath("/orcamentos")
+  revalidatePath(`/orcamentos/${savedId}`)
+  revalidatePath("/pedidos")
+  revalidatePath(`/pedidos/${orderId}`)
+  redirect(listDestination(formData, savedId, "aceito", false))
+})
+
+async function rejectQuote(formData: FormData, openQuote = true): Promise<QuoteFormState> {
   const quoteId = quoteIdFromForm(formData)
   if (quoteId == null || typeof quoteId === "object") {
     return { error: "Não foi possível recusar o orçamento." }
@@ -191,5 +254,5 @@ async function rejectQuote(formData: FormData): Promise<QuoteFormState> {
   revalidatePath("/orcamentos")
   revalidatePath(`/orcamentos/${savedId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
-  redirect(`/orcamentos/${savedId}?aviso=recusado`)
+  redirect(listDestination(formData, savedId, "recusado", openQuote))
 }

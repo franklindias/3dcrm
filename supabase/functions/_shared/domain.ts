@@ -256,6 +256,81 @@ export function blockedConnections(accounts: AccountIds): BlockedConnection[] {
     .map((kind) => ({ kind, label: connectionLabels[kind] }))
 }
 
+export type ReusableZernioAccount = {
+  id: string
+  profileId: string
+  platform: string
+  username: string
+  displayName: string
+}
+
+export type ReusedConnection = {
+  kind: ConnectionKind
+  accountId: string
+  displayName: string
+}
+
+export function reuseConnections(
+  accounts: ReusableZernioAccount[],
+  storedProfileId: string | null,
+): { profileId: string; connections: ReusedConnection[] } | null {
+  const usable = accounts.filter((account) =>
+    account.id.trim() !== "" &&
+    account.profileId.trim() !== "" &&
+    connectionKinds.includes(account.platform as ConnectionKind)
+  )
+  if (usable.length === 0) return null
+
+  const stored = storedProfileId?.trim() ?? ""
+  const onStored = stored === "" ? [] : usable.filter((account) => account.profileId === stored)
+  const pool = onStored.length > 0 ? onStored : usable
+  const profileId = onStored.length > 0 ? stored : richestProfile(pool)
+  if (!profileId) return null
+
+  const connections = singularConnections(pool.filter((account) => account.profileId === profileId))
+  if (connections.length === 0) return null
+  return { profileId, connections }
+}
+
+function richestProfile(accounts: ReusableZernioAccount[]): string | null {
+  const byProfile = new Map<string, ReusableZernioAccount[]>()
+  for (const account of accounts) {
+    const list = byProfile.get(account.profileId) ?? []
+    list.push(account)
+    byProfile.set(account.profileId, list)
+  }
+
+  let best: { id: string; kinds: number; total: number } | null = null
+  let tied = false
+  for (const [id, list] of byProfile) {
+    const kinds = new Set(list.map((account) => account.platform)).size
+    const total = list.length
+    if (!best || kinds > best.kinds || (kinds === best.kinds && total > best.total)) {
+      best = { id, kinds, total }
+      tied = false
+      continue
+    }
+    if (kinds === best.kinds && total === best.total) tied = true
+  }
+  if (!best || tied) return null
+  return best.id
+}
+
+function singularConnections(accounts: ReusableZernioAccount[]): ReusedConnection[] {
+  const connections: ReusedConnection[] = []
+  for (const kind of connectionKinds) {
+    const matches = accounts.filter((account) => account.platform === kind)
+    if (matches.length !== 1) continue
+    const account = matches[0]
+    connections.push({
+      kind,
+      accountId: account.id,
+      displayName: account.displayName.trim() || account.username.trim() || connectionLabels[kind],
+    })
+  }
+  return connections
+}
+
 export type Sku = {
   name: string
   quantity: number
@@ -1333,6 +1408,26 @@ export function orderReady(
   return lines.every((line) => line.takenFromShelf || line.status === "ready")
 }
 
+export type FlowColumn = "quote" | "waiting_print" | "printing" | "handling" | "ready" | "delivered"
+
+export function orderFlowColumn(order: {
+  status: "draft" | "confirmed" | "ready" | "delivered" | "canceled"
+  lines: readonly { canceled: boolean; takenFromShelf: boolean; productionStatus: ProductionStatus | null }[]
+}): Exclude<FlowColumn, "quote" | "handling"> | null {
+  if (order.status === "draft" || order.status === "canceled") return null
+  if (order.status === "delivered") return "delivered"
+  if (order.status === "ready") return "ready"
+  const active = order.lines.filter((line) => !line.canceled)
+  if (
+    orderReady(active.map((line) => ({ status: line.productionStatus, takenFromShelf: line.takenFromShelf })))
+  ) {
+    return "ready"
+  }
+  const open = active.filter((line) => !line.takenFromShelf && line.productionStatus !== "ready")
+  if (open.length > 0 && open.every((line) => line.productionStatus === "printing")) return "printing"
+  return "waiting_print"
+}
+
 export function enqueueProduction(
   lines: readonly ProductionLine[],
 ): { ok: true; lines: ProductionLine[] } | { ok: false; message: string } {
@@ -1824,6 +1919,119 @@ function moneyInWindow(rows: readonly PanelMoney[], start: string, end: string):
   return total
 }
 
+export function daysInInclusiveRange(start: string, end: string): string[] {
+  const days: string[] = []
+  let current = start
+  while (current <= end) {
+    days.push(current)
+    current = shiftCalendarDate(current, 1)
+  }
+  return days
+}
+
+export function panelCalendarMonth(month: string): { start: string; end: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(month)
+  if (!match) throw new Error("Mês inválido.")
+  const year = Number(match[1])
+  const monthNum = Number(match[2])
+  if (!Number.isSafeInteger(year) || !Number.isSafeInteger(monthNum) || monthNum < 1 || monthNum > 12) {
+    throw new Error("Mês inválido.")
+  }
+  const padded = String(monthNum).padStart(2, "0")
+  const last = new Date(Date.UTC(year, monthNum, 0)).getUTCDate()
+  return {
+    start: `${year}-${padded}-01`,
+    end: `${year}-${padded}-${String(last).padStart(2, "0")}`,
+  }
+}
+
+export function panelCalendarMonthFromInstant(instant: Date): string {
+  const today = shopCalendarDate(instant)
+  return today.slice(0, 7)
+}
+
+export type PanelDailyPoint = {
+  on: string
+  soldCents: number
+  receivedCents: number
+  receivableCents: number
+  spentCents: number
+}
+
+export function panelDailySeries(
+  input: Omit<Parameters<typeof panelFigures>[0], "start" | "end">,
+  start: string,
+  end: string,
+): PanelDailyPoint[] {
+  return daysInInclusiveRange(start, end).map((on) => {
+    const day = panelFigures({ ...input, start: on, end: on })
+    return { on, soldCents: day.soldCents, receivedCents: day.receivedCents, receivableCents: day.receivableCents, spentCents: day.spentCents }
+  })
+}
+
+export function panelFigureChangePercent(current: number, previous: number): number | null {
+  if (previous === 0) return null
+  return Math.trunc(((current - previous) / Math.abs(previous)) * 100)
+}
+
+export function panelPreviousCalendarMonth(month: string): string {
+  const { start } = panelCalendarMonth(month)
+  return shiftCalendarDate(start, -1).slice(0, 7)
+}
+
+export function panelNextCalendarMonth(month: string): string {
+  const { end } = panelCalendarMonth(month)
+  return shiftCalendarDate(end, 1).slice(0, 7)
+}
+
+export type PanelRecentOrderChipKind =
+  | "awaiting_payment"
+  | "in_production"
+  | "ready"
+  | "delivered"
+  | "draft"
+  | "confirmed"
+
+export function panelRecentOrderChip(order: {
+  status: "draft" | "confirmed" | "ready" | "delivered" | "canceled"
+  totalCents: number
+  paidCents: number
+  lines: readonly {
+    sentToQueue: boolean
+    canceled: boolean
+    productionStatus: ProductionStatus | null
+    takenFromShelf: boolean
+  }[]
+}): { kind: PanelRecentOrderChipKind; label: string } {
+  const active = order.lines.filter((line) => !line.canceled)
+  const inQueue = active.some(
+    (line) => line.sentToQueue || line.takenFromShelf || line.productionStatus != null,
+  )
+  if (inQueue && order.paidCents < order.totalCents) {
+    return { kind: "awaiting_payment", label: "Aguardando pagamento" }
+  }
+  if (order.status === "draft") return { kind: "draft", label: "Rascunho" }
+  if (order.status === "delivered") return { kind: "delivered", label: "Entregue" }
+  if (order.status === "ready") return { kind: "ready", label: "Pronto" }
+  if (order.status === "canceled") return { kind: "draft", label: "Cancelado" }
+  if (order.status === "confirmed") {
+    const productionLines = active.map((line) => ({
+      status: line.productionStatus,
+      takenFromShelf: line.takenFromShelf,
+    }))
+    if (orderReady(productionLines)) return { kind: "ready", label: "Pronto" }
+    const inProduction = active.some(
+      (line) =>
+        line.sentToQueue
+        || line.productionStatus === "waiting"
+        || line.productionStatus === "printing",
+    )
+    if (inProduction) return { kind: "in_production", label: "Em produção" }
+    return { kind: "confirmed", label: "Confirmado" }
+  }
+  return { kind: "confirmed", label: "Confirmado" }
+}
+
 export function panelFigures(input: {
   start: string
   end: string
@@ -1871,6 +2079,15 @@ function isCalendarDate(value: string): boolean {
   const [year, month, day] = value.split("-").map(Number)
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+export function promisedDeliveryDate(
+  value: string,
+): { ok: true; date: string | null } | { ok: false; message: string } {
+  const text = value.trim()
+  if (!text) return { ok: true, date: null }
+  if (!isCalendarDate(text)) return { ok: false, message: "Informe a data prevista de entrega." }
+  return { ok: true, date: text }
 }
 
 export function recordLooseExpense(input: {

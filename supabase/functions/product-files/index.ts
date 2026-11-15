@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0"
 import { z } from "npm:zod@3.25.76"
 import { acceptProductFile } from "../_shared/domain.ts"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 
 const knownErrors = [
   "Anexe um arquivo .stl ou .3mf.",
@@ -71,7 +72,7 @@ type FileRow = {
 }
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
 function publishableKey(): string | null {
@@ -251,6 +252,8 @@ async function sign(supabase: SupabaseClient, fileId: number) {
 }
 
 Deno.serve(async (req) => {
+  const options = preflight(req)
+  if (options) return options
   if (req.method !== "POST") return json({ error: "Entre de novo para abrir o arquivo." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""

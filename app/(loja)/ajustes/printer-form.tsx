@@ -24,7 +24,7 @@ const fields = [
   },
 ]
 
-export function PrinterForm() {
+export function PrinterForm({ returnTo }: { returnTo?: string }) {
   const [state, action, pending] = useActionState<FieldState, FormData>(savePrinter, null)
   const formRef = useRef<HTMLFormElement>(null)
   const invalidField = state && "error" in state ? state.field : null
@@ -40,7 +40,8 @@ export function PrinterForm() {
   }, [invalidField, state])
 
   return (
-    <form ref={formRef} action={action} className="mt-6 flex flex-col gap-4">
+    <form ref={formRef} action={action} className="flex flex-col gap-4">
+      {returnTo ? <input type="hidden" name="retorno" value={returnTo} /> : null}
       {fields.map((field) => {
         const invalid = invalidField === field.id
         const hintId = `${field.id}-dica`

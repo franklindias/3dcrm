@@ -19,6 +19,7 @@ import {
   type Replenishment,
   type ShelfAvailability,
 } from "../_shared/domain.ts"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 
 const knownErrors = [
   "Entre de novo para produzir.",
@@ -125,7 +126,7 @@ type ReplenishmentRow = {
 }
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
 function publicMessage(message: string): string {
@@ -539,6 +540,8 @@ async function closeReplenishment(
 }
 
 Deno.serve(async (req) => {
+  const options = preflight(req)
+  if (options) return options
   if (req.method !== "POST") return json({ error: "Não foi possível produzir." }, 405)
 
   const authorization = req.headers.get("Authorization") ?? ""

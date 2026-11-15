@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -32,7 +31,7 @@ async function invokeError(error: unknown, fallback: string): Promise<string> {
   return fallback
 }
 
-export async function recordExpense(_state: ExpenseFormState, formData: FormData): Promise<ExpenseFormState> {
+export const recordExpense = clientAction(async function recordExpense(_state: ExpenseFormState, formData: FormData): Promise<ExpenseFormState> {
   const amountCents = parseReaisToCents(String(formData.get("valor") ?? ""))
   if (amountCents == null || amountCents <= 0) return { error: "Informe o valor do gasto." }
 
@@ -53,5 +52,24 @@ export async function recordExpense(_state: ExpenseFormState, formData: FormData
 
   revalidatePath("/gastos")
   revalidatePath("/painel")
-  redirect("/gastos?ok=lancado")
-}
+  const fallback = "/gastos?ok=lancado"
+  const raw = String(formData.get("retorno") ?? "")
+  if (
+    !raw.startsWith("/gastos")
+    || raw.startsWith("//")
+    || raw.includes("\\")
+    || raw.includes("://")
+    || raw.includes("\n")
+  ) {
+    redirect(fallback)
+  }
+  let url: URL
+  try {
+    url = new URL(raw, "http://127.0.0.1")
+  } catch {
+    redirect(fallback)
+  }
+  if (url.pathname !== "/gastos") redirect(fallback)
+  url.searchParams.set("ok", "lancado")
+  redirect(`${url.pathname}?${url.searchParams.toString()}`)
+})

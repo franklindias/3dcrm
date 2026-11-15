@@ -11,24 +11,46 @@ type ShelfLine = {
   canceled: boolean
 }
 
+export function ShelfTakeButton({ orderId, lineId }: { orderId: number; lineId: number }) {
+  return (
+    <form action={takeFromShelf}>
+      <input type="hidden" name="order_id" value={orderId} />
+      <input type="hidden" name="line_id" value={lineId} />
+      <button
+        type="submit"
+        className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink"
+      >
+        Atender pelo estoque
+      </button>
+    </form>
+  )
+}
+
 export function ShelfFulfillment({
   orderId,
   status,
   lines,
+  embedded = false,
 }: {
   orderId: number
   status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
   lines: ShelfLine[]
+  embedded?: boolean
 }) {
   const stockLines = lines.filter((line) => line.availability === "for_sale")
   if (stockLines.length === 0 || status === "canceled") return null
   const pieces = new Intl.NumberFormat("pt-BR")
 
   return (
-    <section aria-labelledby="atender-titulo" className="mt-10 flex max-w-[720px] flex-col gap-4 border-t border-line pt-10">
-      <h2 id="atender-titulo" className="text-base text-ink">
-        Prateleira
-      </h2>
+    <section
+      aria-labelledby={embedded ? undefined : "atender-titulo"}
+      className={embedded ? "mt-4 flex flex-col gap-4" : "mt-10 flex max-w-[720px] flex-col gap-4 border-t border-line pt-10"}
+    >
+      {embedded ? null : (
+        <h2 id="atender-titulo" className="text-base text-ink">
+          Prateleira
+        </h2>
+      )}
       {status === "draft" ? (
         <p className="text-sm text-muted">O rascunho não mexe na prateleira.</p>
       ) : null}

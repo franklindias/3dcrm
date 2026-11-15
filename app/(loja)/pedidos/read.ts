@@ -1,4 +1,3 @@
-import { cache } from "react"
 import { readCatalog } from "@/app/(loja)/produtos/read"
 import { parseReaisToCents } from "@/lib/money"
 import {
@@ -53,6 +52,7 @@ export type OrderView = {
   discountCents: number
   totalCents: number
   confirmedAt: string | null
+  promisedOn: string | null
   payments: PaymentView[]
   receivedCents: number
   balanceCents: number
@@ -64,6 +64,7 @@ export type OrderListItem = {
   status: OrderView["status"]
   totalCents: number
   confirmedAt: string | null
+  promisedOn: string | null
 }
 
 const readError = "Não foi possível abrir o pedido. Atualize a página."
@@ -109,7 +110,18 @@ export function formatConfirmedAt(iso: string): string {
   }).format(new Date(iso))
 }
 
-export const readOrderProducts = cache(async (): Promise<{ products: OrderProduct[]; error: string | null }> => {
+export function formatPromisedOn(value: string | null): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "")
+  if (!match) return "—"
+  return `${match[3]}/${match[2]}/${match[1]}`
+}
+
+function dateOnly(value: string | null | undefined): string | null {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "")
+  return match ? match[1] : null
+}
+
+export async function readOrderProducts(): Promise<{ products: OrderProduct[]; error: string | null }> {
   const [forSale, madeToOrder] = await Promise.all([
     readCatalog("for_sale"),
     readCatalog("made_to_order"),
@@ -131,7 +143,7 @@ export const readOrderProducts = cache(async (): Promise<{ products: OrderProduc
     .sort((left, right) => left.name.localeCompare(right.name, "pt-BR") || left.id - right.id)
 
   return { products, error: null }
-})
+}
 
 type OrderRow = {
   id: number | string
@@ -141,6 +153,7 @@ type OrderRow = {
   discount_kind: string
   discount_cents: number | string | null
   discount_bps: number | string | null
+  promised_on: string | null
   customers: unknown
 }
 
@@ -232,6 +245,7 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
     discountCents: priced.discountCents,
     totalCents: priced.totalCents,
     confirmedAt: confirmedOn(row.confirmed_at),
+    promisedOn: dateOnly(row.promised_on),
     payments: [],
     receivedCents: 0,
     balanceCents: priced.totalCents,
@@ -255,7 +269,7 @@ export async function readOrders(): Promise<{ orders: OrderListItem[]; error: st
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("orders")
-    .select("id, status, confirmed_at, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .select("id, status, confirmed_at, promised_on, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
 
@@ -287,6 +301,7 @@ export async function readOrders(): Promise<{ orders: OrderListItem[]; error: st
       status: order.status,
       totalCents: order.totalCents,
       confirmedAt: order.confirmedAt,
+      promisedOn: order.promisedOn,
     })
   }
   return { orders, error: null }
@@ -328,7 +343,7 @@ export async function readOrder(id: string): Promise<{ order: OrderView | null; 
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("orders")
-    .select("id, status, confirmed_at, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .select("id, status, confirmed_at, promised_on, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
     .eq("id", Number(id))
     .maybeSingle()
 

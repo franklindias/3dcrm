@@ -1,11 +1,10 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 
 export type SignInState = { error: string } | null
 
-export async function signIn(_state: SignInState, formData: FormData): Promise<SignInState> {
+export const signIn = clientAction(async function signIn(_state: SignInState, formData: FormData): Promise<SignInState> {
   const email = String(formData.get("email") ?? "").trim()
   const password = String(formData.get("password") ?? "")
 
@@ -21,4 +20,4 @@ export async function signIn(_state: SignInState, formData: FormData): Promise<S
   }
 
   redirect("/painel")
-}
+})

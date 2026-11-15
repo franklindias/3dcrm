@@ -1,5 +1,3 @@
-"use server"
-
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { redirect } from "next/navigation"
 import { publicSupabaseEnv } from "@/lib/supabase/env"

@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { publicSupabaseEnv } from "@/lib/supabase/env"
@@ -16,7 +15,13 @@ type FunctionBody = {
   status?: string
 }
 
-export async function connectAccount(_state: ActionState, formData: FormData): Promise<ActionState> {
+export const reuseAccounts = clientAction(async function reuseAccounts(_state: ActionState, _formData: FormData): Promise<ActionState> {
+  const result = await callZernio({ action: "reuse" })
+  if (result.body.connected === true) redirect("/redes?aviso=reaproveitado")
+  return { error: publicError(result.body.error, "As contas já conectadas não apareceram. Tente de novo.") }
+})
+
+export const connectAccount = clientAction(async function connectAccount(_state: ActionState, formData: FormData): Promise<ActionState> {
   const kind = String(formData.get("kind") ?? "")
   if (!kinds.includes(kind as (typeof kinds)[number])) {
     return { error: "Escolha uma rede para conectar." }
@@ -27,9 +32,9 @@ export async function connectAccount(_state: ActionState, formData: FormData): P
   if (authUrl) redirect(authUrl)
   if (result.body.connected === true) redirect("/redes?aviso=conectado")
   return { error: publicError(result.body.error, "A conexão não abriu. Tente de novo.") }
-}
+})
 
-export async function publishPost(_state: ActionState, formData: FormData): Promise<ActionState> {
+export const publishPost = clientAction(async function publishPost(_state: ActionState, formData: FormData): Promise<ActionState> {
   const networks = formData.getAll("network").map(String).filter((network) =>
     network === "instagram" || network === "tiktok"
   )
@@ -49,7 +54,7 @@ export async function publishPost(_state: ActionState, formData: FormData): Prom
     redirect(result.body.status === "partial" ? "/redes?aviso=parcial" : "/redes?aviso=publicado")
   }
   return { error: publicError(result.body.error, "A publicação não saiu. Tente de novo.") }
-}
+})
 
 export async function finishConnection(kind: string, accountId: string | undefined): Promise<boolean> {
   if (!kinds.includes(kind as (typeof kinds)[number])) return false

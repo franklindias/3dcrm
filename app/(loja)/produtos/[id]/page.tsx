@@ -1,12 +1,6 @@
-import type { Metadata } from "next"
-import { notFound } from "next/navigation"
 import { ProductEditor } from "@/app/(loja)/produtos/editor"
-import { readProductDraft } from "@/app/(loja)/produtos/read"
-
-type PageProps = {
-  params: Promise<{ id: string }>
-  searchParams: Promise<{ ok?: string }>
-}
+import { onlyStrings, useRouteParam, useRouteSearch } from "@/lib/page"
+import NotFound from "@/app/not-found"
 
 const notices: Record<string, string> = {
   calculado: "Preço calculado",
@@ -17,20 +11,10 @@ const notices: Record<string, string> = {
   arquivado: "Produto arquivado",
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params
+export default function Page() {
+  const id = useRouteParam("id")
+  const { ok } = onlyStrings(useRouteSearch())
   const productId = Number(id)
-  if (!Number.isInteger(productId) || productId <= 0) return { title: "Produto" }
-  const read = await readProductDraft(productId)
-  return { title: read.draft?.title ?? "Produto" }
-}
-
-export const dynamic = "force-dynamic"
-
-export default async function Page({ params, searchParams }: PageProps) {
-  const { id } = await params
-  const { ok } = await searchParams
-  const productId = Number(id)
-  if (!Number.isInteger(productId) || productId <= 0) notFound()
+  if (!Number.isInteger(productId) || productId <= 0) return <NotFound />
   return <ProductEditor productId={productId} notice={ok ? (notices[ok] ?? null) : null} />
 }

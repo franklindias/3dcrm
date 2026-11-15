@@ -1,18 +1,13 @@
-export const sections = [
+export const mainSections = [
   {
     href: "/painel",
-    label: "Painel",
-    empty: "Os números do período aparecem depois da primeira venda.",
+    label: "Visão geral",
+    empty: "Os números do mês aparecem depois da primeira venda.",
   },
   {
-    href: "/produtos",
-    label: "Produtos",
-    empty: "Nenhum produto ainda. Cadastre a primeira peça para calcular o preço.",
-  },
-  {
-    href: "/orcamentos",
-    label: "Orçamentos",
-    empty: "Nenhum orçamento ainda. Monte o primeiro quando o cliente pedir a peça.",
+    href: "/fluxo",
+    label: "Fluxo",
+    empty: "Nenhum orçamento ou pedido em andamento.",
   },
   {
     href: "/pedidos",
@@ -20,9 +15,19 @@ export const sections = [
     empty: "Nenhum pedido ainda. Confirme um orçamento ou registre a venda.",
   },
   {
+    href: "/orcamentos",
+    label: "Orçamentos",
+    empty: "Nenhum orçamento ainda. Monte o primeiro quando o cliente pedir a peça.",
+  },
+  {
     href: "/producao",
     label: "Produção",
     empty: "A fila está vazia. Envie uma linha para imprimir.",
+  },
+  {
+    href: "/produtos",
+    label: "Produtos",
+    empty: "Nenhum produto ainda. Cadastre a primeira peça para calcular o preço.",
   },
   {
     href: "/estoque",
@@ -36,20 +41,23 @@ export const sections = [
   },
   {
     href: "/gastos",
-    label: "Gastos",
+    label: "Financeiro",
     empty: "Nenhum gasto ainda. A compra de material entra aqui.",
   },
   {
     href: "/redes",
-    label: "Redes",
+    label: "Redes sociais",
     empty: "Nenhuma conta conectada. Conecte o Instagram para publicar.",
   },
-  {
-    href: "/ajustes",
-    label: "Ajustes",
-    empty: "Defina a energia, as taxas e as impressoras da loja.",
-  },
 ] as const
+
+export const settingsSection = {
+  href: "/ajustes",
+  label: "Configurações",
+  empty: "Defina a energia, as taxas e as impressoras da loja.",
+} as const
+
+export const sections = [...mainSections, settingsSection] as const
 
 export type Section = (typeof sections)[number]
 

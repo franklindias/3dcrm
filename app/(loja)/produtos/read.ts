@@ -1,15 +1,17 @@
-import { cache } from "react"
 import { formatCentavos, formatRate } from "@/app/(loja)/ajustes/money"
 import { formatCents } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 
 export type Availability = "for_sale" | "made_to_order"
+export type CatalogFilter = Availability | "archived"
 
 export type CatalogItem = {
   id: number
   name: string
   suggested: string | null
+  suggestedCents: number | null
   base: string | null
+  baseCents: number | null
   staleCost: string | null
   archived: boolean
 }
@@ -19,7 +21,15 @@ export type Choice = {
   label: string
 }
 
+export type FilamentOption = {
+  id: string
+  type: string
+  color: string
+  label: string
+}
+
 export type FilamentDraft = {
+  filamentId: string
   type: string
   color: string
   grams: string
@@ -48,6 +58,7 @@ export type ProductDraft = {
   name: string
   availability: Availability
   filaments: FilamentDraft[]
+  filamentOptions: FilamentOption[]
   minutes: string
   printerId: string
   packaging: PackagingDraft[]
@@ -76,7 +87,11 @@ const memoryFields = [
   ["taxCents", "Tributo"],
 ] as const
 
-const emptyFilament: FilamentDraft = { type: "", color: "", grams: "" }
+const emptyFilament: FilamentDraft = { filamentId: "", type: "", color: "", grams: "" }
+
+function filamentKey(type: string, color: string): string {
+  return `${type.trim().toLocaleLowerCase("pt-BR")}\u0000${color.trim().toLocaleLowerCase("pt-BR")}`
+}
 const emptyPackaging: PackagingDraft = { skuId: "", quantity: "" }
 
 function asInt(value: number | string | null | undefined): number | null {
@@ -148,14 +163,23 @@ function ratesLabel(
   return `Taxa de falha ${formatRate(failure as number | string)}. Taxa de lucro ${formatRate(profit as number | string)}. Carga tributária ${formatRate(tax as number | string)}. ${origin}`
 }
 
-export async function readCatalog(availability: Availability): Promise<{ items: CatalogItem[]; error: string | null }> {
+export async function readCatalog(
+  filter: CatalogFilter,
+): Promise<{ items: CatalogItem[]; error: string | null }> {
   const supabase = await createClient()
-  const productsResult = await supabase
+  let query = supabase
     .from("products")
     .select("id, name, suggested_cents, base_cents, archived_at")
-    .eq("availability", availability)
     .order("name", { ascending: true })
     .order("id", { ascending: true })
+
+  if (filter === "archived") {
+    query = query.not("archived_at", "is", null)
+  } else {
+    query = query.eq("availability", filter).is("archived_at", null)
+  }
+
+  const productsResult = await query
 
   if (productsResult.error) {
     return { items: [], error: "Não foi possível carregar os produtos. Recarregue a página." }
@@ -170,11 +194,15 @@ export async function readCatalog(availability: Availability): Promise<{ items: 
   const items = rows.flatMap((row) => {
     const id = asInt(row.id)
     if (id == null) return []
+    const suggestedCents = asInt(row.suggested_cents)
+    const baseCents = asInt(row.base_cents)
     return [{
       id,
       name: String(row.name),
-      suggested: money(asInt(row.suggested_cents)),
-      base: money(asInt(row.base_cents)),
+      suggested: money(suggestedCents),
+      suggestedCents,
+      base: money(baseCents),
+      baseCents,
       staleCost: marks.get(id) ?? null,
       archived: row.archived_at != null,
     }]
@@ -199,7 +227,7 @@ type ProductRow = {
   archived_at: string | null
 }
 
-export const readProductDraft = cache(async function readProductDraft(productId: number | null): Promise<
+export async function readProductDraft(productId: number | null): Promise<
   { draft: ProductDraft; error: null } | { draft: null; error: string } | { draft: null; error: null }
 > {
   const supabase = await createClient()
@@ -225,7 +253,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     ? Promise.resolve({ data: null, error: null })
     : supabase.from("shelf_stock").select("quantity, minimum").eq("product_id", productId).maybeSingle()
 
-  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, packagingResult, filesResult, shelfResult] =
+  const [settingsResult, printersResult, skusResult, productResult, filamentsResult, stockResult, packagingResult, filesResult, shelfResult] =
     await Promise.all([
       supabase
         .from("shop_settings")
@@ -244,6 +272,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
             .select("position, type, color, grams")
             .eq("product_id", productId)
             .order("position", { ascending: true }),
+      supabase.from("filaments").select("id, type, color").order("type", { ascending: true }).order("color", { ascending: true }),
       productId == null
         ? Promise.resolve({ data: [], error: null })
         : supabase
@@ -261,6 +290,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
     skusResult.error ||
     productResult.error ||
     filamentsResult.error ||
+    stockResult.error ||
     packagingResult.error ||
     filesResult.error ||
     shelfResult.error
@@ -281,11 +311,23 @@ export const readProductDraft = cache(async function readProductDraft(productId:
   const baseCents = asInt(product?.base_cents)
   const marks = productId == null ? new Map<number, string | null>() : await fetchMarks([productId])
 
-  const filaments = (filamentsResult.data ?? []).map((row) => ({
-    type: String(row.type),
-    color: String(row.color),
-    grams: String(asInt(row.grams) ?? ""),
-  }))
+  const filamentOptions: FilamentOption[] = (stockResult.data ?? []).flatMap((row) => {
+    const id = asInt(row.id)
+    if (id == null) return []
+    const type = String(row.type)
+    const color = String(row.color)
+    return [{ id: String(id), type, color, label: `${type} · ${color}` }]
+  })
+  const optionByKey = new Map(filamentOptions.map((option) => [filamentKey(option.type, option.color), option]))
+  const filaments = (filamentsResult.data ?? []).map((row) => {
+    const match = optionByKey.get(filamentKey(String(row.type), String(row.color)))
+    return {
+      filamentId: match?.id ?? "",
+      type: match?.type ?? "",
+      color: match?.color ?? "",
+      grams: String(asInt(row.grams) ?? ""),
+    }
+  })
   const packaging = (packagingResult.data ?? []).map((row) => ({
     skuId: String(row.sku_id),
     quantity: String(asInt(row.quantity) ?? ""),
@@ -318,6 +360,7 @@ export const readProductDraft = cache(async function readProductDraft(productId:
       name: product?.name ?? "",
       availability,
       filaments: filaments.length > 0 ? filaments : [emptyFilament],
+      filamentOptions,
       minutes: product ? String(asInt(product.print_minutes) ?? "") : "",
       printerId: product ? String(product.printer_id) : "",
       packaging: packaging.length > 0 ? packaging : [emptyPackaging],
@@ -340,4 +383,4 @@ export const readProductDraft = cache(async function readProductDraft(productId:
       }),
     },
   }
-})
+}

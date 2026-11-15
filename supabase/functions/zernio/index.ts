@@ -3,12 +3,16 @@ import { z } from "npm:zod@3.25.76"
 
 import {
   blockedConnections,
+  reuseConnections,
   snapshotsFromZernio,
   webhookSync,
   type AccountIds,
   type ConnectionKind,
+  type ReusableZernioAccount,
+  type ReusedConnection,
   connectionKinds,
 } from "../_shared/domain.ts"
+import { corsHeaders, preflight } from "../_shared/cors.ts"
 
 const ZERNIO_ORIGIN = "https://zernio.com/api/v1"
 const TIMEZONE = "America/Sao_Paulo"
@@ -32,6 +36,9 @@ const requestSchema = z.discriminatedUnion("action", [
     action: z.literal("sync"),
   }),
   z.object({
+    action: z.literal("reuse"),
+  }),
+  z.object({
     action: z.literal("publish"),
     content: z.string().trim().min(1).max(2200),
     networks: z.array(z.enum(["instagram", "tiktok"])).min(1).max(2),
@@ -44,6 +51,8 @@ const requestSchema = z.discriminatedUnion("action", [
 
 type ListedAccount = {
   id: string
+  profileId: string
+  platform: string
   username: string
   displayName: string
 }
@@ -54,6 +63,8 @@ type Caller = {
 }
 
 Deno.serve(async (request) => {
+  const options = preflight(request)
+  if (options) return options
   if (request.method !== "POST") {
     return json({ error: "Método não aceito." }, 405)
   }
@@ -64,7 +75,7 @@ Deno.serve(async (request) => {
   if (eventName || signature) {
     return await receiveWebhook(await request.text(), eventName, signature)
   }
-  if (scheduleSecret !== null) return await receiveSchedule(scheduleSecret)
+  if (scheduleSecret !== null) return await receiveSchedule(scheduleSecret, await request.text())
 
   const caller = await clientForCaller(request)
   if (caller instanceof Response) return caller
@@ -95,6 +106,7 @@ Deno.serve(async (request) => {
       return await complete(caller, admin, zernioKey, parsed.data.kind, parsed.data.accountId)
     }
     if (parsed.data.action === "sync") return await syncForCaller(caller, admin, zernioKey)
+    if (parsed.data.action === "reuse") return await reuse(caller, admin, zernioKey)
     return await publish(caller, admin, zernioKey, parsed.data)
   } catch (error) {
     console.error("zernio", error instanceof Error ? error.name : "error")
@@ -112,7 +124,19 @@ async function connect(
   const redirectUrl = retornoUrl(origin, kind)
   if (!redirectUrl) return json({ error: "O retorno da conexão é inválido." }, 400)
 
-  const profileId = await ensureProfile(caller, zernioKey)
+  const reusable = await fetchReusable(zernioKey)
+  if (reusable instanceof Response) return reusable
+  const storedProfileId = await readProfileId(caller)
+  const decision = reuseConnections(reusable, storedProfileId)
+  if (decision) {
+    const saved = await persistReuse(admin, caller.userId, decision)
+    if (saved) return saved
+    if (decision.connections.some((connection) => connection.kind === kind)) {
+      return json({ connected: true })
+    }
+  }
+
+  const profileId = decision?.profileId ?? await ensureProfile(caller, zernioKey)
   const accounts = await loadAccountIds(caller)
   const parentId = kind === "metaads"
     ? accounts.instagram
@@ -501,10 +525,84 @@ function listedAccounts(body: unknown): ListedAccount[] {
     if (!id) return []
     return [{
       id,
+      profileId: profileIdOf(row.profileId),
+      platform: typeof row.platform === "string" ? row.platform : "",
       username: typeof row.username === "string" ? row.username : "",
       displayName: typeof row.displayName === "string" ? row.displayName : "",
     }]
   })
+}
+
+function profileIdOf(value: unknown): string {
+  if (typeof value === "string") return value
+  const row = record(value)
+  if (typeof row._id === "string") return row._id
+  return typeof row.id === "string" ? row.id : ""
+}
+
+async function fetchReusable(zernioKey: string): Promise<ReusableZernioAccount[] | Response> {
+  const listed = await zernio(
+    zernioKey,
+    "GET",
+    "/accounts?status=connected&includeOverLimit=true&page=1&limit=100",
+  )
+  if (listed.status === 401) return json({ error: "A Zernio recusou a chave da função." }, 502)
+  if (!listed.ok) return json({ error: "A Zernio não listou as contas. Tente de novo." }, 502)
+  return listedAccounts(listed.body)
+}
+
+async function reuse(caller: Caller, admin: SupabaseClient, zernioKey: string): Promise<Response> {
+  const reusable = await fetchReusable(zernioKey)
+  if (reusable instanceof Response) return reusable
+  const decision = reuseConnections(reusable, await readProfileId(caller))
+  if (!decision) return json({ error: "Nenhuma conta já conectada apareceu na Zernio." }, 502)
+  const saved = await persistReuse(admin, caller.userId, decision)
+  if (saved) return saved
+  return json({ connected: true, stored: decision.connections.length })
+}
+
+async function persistReuse(
+  admin: SupabaseClient,
+  ownerId: string,
+  decision: { profileId: string; connections: ReusedConnection[] },
+): Promise<Response | null> {
+  const profile = await admin
+    .from("shop_settings")
+    .update({ zernio_profile_id: decision.profileId })
+    .eq("owner_id", ownerId)
+    .select("id")
+  if (profile.error) {
+    console.error("shop_settings", profile.error.code)
+    return json({ error: "A conta não ficou registrada. Recarregue a tela." }, 500)
+  }
+  if (!profile.data?.length) {
+    const inserted = await admin.from("shop_settings").insert({
+      owner_id: ownerId,
+      zernio_profile_id: decision.profileId,
+    })
+    if (inserted.error) {
+      console.error("shop_settings", inserted.error.code)
+      return json({ error: "A conta não ficou registrada. Recarregue a tela." }, 500)
+    }
+  }
+
+  for (const connection of decision.connections) {
+    const saved = await admin.from("social_accounts").upsert(
+      {
+        owner_id: ownerId,
+        kind: connection.kind,
+        zernio_account_id: connection.accountId,
+        display_name: connection.displayName,
+        connected_at: new Date().toISOString(),
+      },
+      { onConflict: "owner_id,kind" },
+    )
+    if (saved.error) {
+      console.error("social_accounts", saved.error.code)
+      return json({ error: "A conta não ficou registrada. Recarregue a tela." }, 500)
+    }
+  }
+  return null
 }
 
 function firstProfileId(body: unknown): string | null {
@@ -588,10 +686,10 @@ function json(
   },
   status = 200,
 ): Response {
-  return Response.json(body, { status })
+  return Response.json(body, { status, headers: corsHeaders })
 }
 
-async function receiveSchedule(given: string): Promise<Response> {
+async function receiveSchedule(given: string, raw: string): Promise<Response> {
   const secret = Deno.env.get("ZERNIO_SYNC_SECRET") ?? ""
   if (!secret || !(await secretMatches(secret, given))) {
     return json({ error: "Assinatura recusada." }, 401)
@@ -603,12 +701,43 @@ async function receiveSchedule(given: string): Promise<Response> {
   const admin = serviceClient()
   if (admin instanceof Response) return admin
 
+  let action = ""
   try {
+    const parsed = raw ? JSON.parse(raw) : null
+    action = typeof record(parsed).action === "string" ? record(parsed).action as string : ""
+  } catch {
+    action = ""
+  }
+
+  try {
+    if (action === "reuse") return await reuseShop(admin, zernioKey)
     return await syncShop(admin, zernioKey)
   } catch (error) {
     console.error("zernio_schedule", error instanceof Error ? error.name : "error")
     return json({ error: "A Zernio não respondeu. Tente de novo." }, 502)
   }
+}
+
+async function reuseShop(admin: SupabaseClient, zernioKey: string): Promise<Response> {
+  const reusable = await fetchReusable(zernioKey)
+  if (reusable instanceof Response) return reusable
+
+  const { data, error } = await admin.from("shop_settings").select("owner_id, zernio_profile_id")
+  if (error) return json({ error: "A conta não ficou registrada. Recarregue a tela." }, 500)
+
+  let stored = 0
+  for (const shop of data ?? []) {
+    const ownerId = shop.owner_id
+    const profileId = typeof shop.zernio_profile_id === "string" ? shop.zernio_profile_id : null
+    if (typeof ownerId !== "string") continue
+    const decision = reuseConnections(reusable, profileId)
+    if (!decision) continue
+    const saved = await persistReuse(admin, ownerId, decision)
+    if (saved) return saved
+    stored += decision.connections.length
+  }
+  if (stored === 0) return json({ error: "Nenhuma conta já conectada apareceu na Zernio." }, 502)
+  return json({ connected: true, stored })
 }
 
 async function syncShop(admin: SupabaseClient, zernioKey: string): Promise<Response> {

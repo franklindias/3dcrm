@@ -1,10 +1,19 @@
-import type { Metadata } from "next"
-import { QueueTable, ReplenishForm, SendForm } from "@/app/(loja)/producao/queue"
+import {
+  LineCloseForms,
+  LineStartForm,
+  ProductionBoard,
+  ReplenishForm,
+} from "@/app/(loja)/producao/queue"
+import { parseProductionRoute, productionFocus, productionHref, productionTab } from "@/app/(loja)/producao/query"
 import { readProduction } from "@/app/(loja)/producao/read"
+import { Card } from "@/components/card"
+import { Drawer } from "@/components/drawer"
+import { InertWhenDrawer } from "@/components/drawer-lock"
+import { SegmentedControl } from "@/components/segmented-control"
+import { onlyStrings, usePageBody, useRouteSearch } from "@/lib/page"
+import { sections } from "@/lib/sections"
 
-export const metadata: Metadata = {
-  title: "Produção",
-}
+const section = sections.find((item) => item.href === "/producao") ?? sections[3]
 
 const notices: Record<string, string> = {
   enviada: "Linhas enviadas",
@@ -14,50 +23,102 @@ const notices: Record<string, string> = {
   falha: "Falha registrada",
 }
 
-export const dynamic = "force-dynamic"
+const drawerTitles = {
+  comecar: "Começar produção",
+  concluir: "Concluir linha",
+  falha: "Registrar falha",
+} as const
 
-export default async function Page({
-  searchParams,
-}: {
-  searchParams: Promise<{ aviso?: string; texto?: string }>
-}) {
-  const { aviso, texto } = await searchParams
+export default function Page() {
+  const searchParams = useRouteSearch()
+  return usePageBody(() => renderPage(searchParams), [searchParams])
+}
+
+async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
+  const params = onlyStrings(raw)
+  const route = parseProductionRoute(params)
+  const tab = productionTab(params)
+  const focus = productionFocus(params)
   const production = await readProduction()
-  const notice = aviso && aviso !== "saldo" ? notices[aviso] : undefined
-  const shortBalance = aviso === "saldo" && texto ? texto.slice(0, 240) : null
+  const notice = route.notice && route.notice !== "saldo" ? notices[route.notice] : undefined
+  const shortBalance =
+    route.notice === "saldo" && route.balanceNotice ? route.balanceNotice.slice(0, 240) : null
+
+  const drawerLine =
+    route.action && route.lineId != null
+      ? production.queue.find((line) => line.id === route.lineId && line.kind === route.kind) ?? null
+      : null
+
+  const closeHref = productionHref(params, { clearDrawer: true })
 
   return (
-    <article className="enter">
-      <h1 className="text-xl font-medium leading-snug text-balance text-ink">
-        Produção
-      </h1>
-      {notice ? (
-        <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
-          {notice}
-        </p>
-      ) : null}
-      {shortBalance ? (
-        <p role="status" className="mt-4 max-w-xl rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">
-          {shortBalance}
-        </p>
-      ) : null}
-      {production.error ? (
-        <p role="alert" className="mt-4 max-w-xl rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure">
-          {production.error}
-        </p>
-      ) : (
-        <>
-          {production.readyOrders.map((order) => (
-            <p key={order.orderId} role="status" className="mt-4 text-sm text-ink">
-              Pedido {order.orderId} de {order.customerName} está pronto.
+    <article className="enter flex min-h-0 flex-1 flex-col">
+      <InertWhenDrawer className="flex min-h-0 flex-1 flex-col">
+        <header className="mb-3 flex shrink-0 flex-wrap items-center gap-3">
+          <h1 className="text-xl font-medium text-ink">{section.label}</h1>
+          <SegmentedControl
+            ariaLabel="Partes da produção"
+            activeId={tab}
+            options={[
+              { id: "fila", label: "Fila", href: productionHref(params, { aba: undefined, clearDrawer: true }) },
+              { id: "reposicao", label: "Reposição", href: productionHref(params, { aba: "reposicao", clearDrawer: true }) },
+            ]}
+          />
+        </header>
+        {notice ? (
+          <p role="status" className="mb-2 shrink-0 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
+            {notice}
+          </p>
+        ) : null}
+        {shortBalance ? (
+          <p role="status" className="mb-2 shrink-0 rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">
+            {shortBalance}
+          </p>
+        ) : null}
+        {production.error ? (
+          <Card>
+            <p role="alert" className="text-sm text-failure">
+              {production.error} Atualize a página.
             </p>
-          ))}
-          <SendForm lines={production.pending} />
-          <ReplenishForm products={production.products} />
-          <h2 className="mt-10 text-base font-medium leading-snug text-ink">Fila</h2>
-          <QueueTable lines={production.queue} printers={production.printers} />
-        </>
-      )}
+          </Card>
+        ) : (
+          <>
+            {tab === "fila" ? (
+              <ProductionBoard
+                lines={production.queue.filter((line) => line.kind === "order")}
+                pending={production.pending}
+                printers={production.printers}
+                route={params}
+                tab="fila"
+                focus={focus}
+              />
+            ) : (
+              <>
+                <div className="mb-3 shrink-0">
+                  <ReplenishForm products={production.products} printers={production.printers} />
+                </div>
+                <ProductionBoard
+                    lines={production.queue.filter((line) => line.kind === "replenishment")}
+                    pending={[]}
+                    printers={production.printers}
+                    route={params}
+                    tab="reposicao"
+                    focus={focus}
+                  />
+              </>
+            )}
+          </>
+        )}
+      </InertWhenDrawer>
+      {route.action && drawerLine ? (
+        <Drawer title={drawerTitles[route.action]} closeHref={closeHref}>
+          {route.action === "comecar" ? (
+            <LineStartForm line={drawerLine} printers={production.printers} tab={tab} />
+          ) : (
+            <LineCloseForms line={drawerLine} mode={route.action === "concluir" ? "concluir" : "falha"} tab={tab} />
+          )}
+        </Drawer>
+      ) : null}
     </article>
   )
 }

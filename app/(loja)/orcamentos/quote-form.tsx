@@ -1,7 +1,9 @@
 "use client"
 
 import { useActionState, useEffect, useId, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { saveQuote, type QuoteFormState } from "@/app/(loja)/orcamentos/actions"
+import { useDrawerFooterElement } from "@/components/drawer"
 import { MONTHS } from "@/app/(loja)/clientes/months"
 import type { OrderProduct } from "@/app/(loja)/pedidos/read"
 import {
@@ -28,6 +30,10 @@ type QuoteFormProps = {
   lines: QuoteFormLine[]
   discountKind: "reais" | "percent"
   discountValue: string
+  embedded?: boolean
+  dockActions?: boolean
+  returnTo?: string
+  formId?: string
 }
 
 function parseQuantity(raw: string): number | null {
@@ -45,8 +51,14 @@ export function QuoteForm({
   lines: initialLines,
   discountKind,
   discountValue,
+  embedded = false,
+  dockActions = false,
+  returnTo,
+  formId = "orcamento-form",
 }: QuoteFormProps) {
   const [state, action, pending] = useActionState<QuoteFormState, FormData>(saveQuote, null)
+  const [intent, setIntent] = useState<"salvar" | "aceitar" | "recusar" | null>(null)
+  const footerSlot = useDrawerFooterElement()
   const [mode, setMode] = useState<"existing" | "new">(customers.length === 0 ? "new" : "existing")
   const [customerId, setCustomerId] = useState(customer?.id ?? "")
   const [lines, setLines] = useState<QuoteFormLine[]>(initialLines)
@@ -97,9 +109,80 @@ export function QuoteForm({
     })
   }
 
+  const busy = (value: "salvar" | "aceitar" | "recusar", label: string, pendingLabel: string) =>
+    pending && intent === value ? pendingLabel : label
+
+  const actions = (
+    <>
+      {state?.error ? (
+        <p
+          ref={alertRef}
+          tabIndex={-1}
+          role="alert"
+          className="mb-3 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
+        >
+          {state.error}
+        </p>
+      ) : null}
+      <div className={footerSlot ? "flex flex-wrap items-center justify-between gap-2" : "flex flex-wrap justify-end gap-2"}>
+        {quoteId != null ? (
+          <button
+            type="submit"
+            form={footerSlot ? formId : undefined}
+            name="acao"
+            value="recusar"
+            className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line px-4 text-sm text-failure disabled:opacity-60"
+            disabled={pending}
+            onClick={() => setIntent("recusar")}
+          >
+            {busy("recusar", "Recusar orçamento", "Recusando…")}
+          </button>
+        ) : footerSlot ? (
+          <span />
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            form={footerSlot ? formId : undefined}
+            name="acao"
+            value="salvar"
+            className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
+            disabled={pending}
+            onClick={() => setIntent("salvar")}
+          >
+            {busy("salvar", "Salvar orçamento", "Salvando…")}
+          </button>
+          <button
+            type="submit"
+            form={footerSlot ? formId : undefined}
+            name="acao"
+            value="aceitar"
+            className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
+            disabled={pending}
+            aria-busy={pending}
+            onClick={() => setIntent("aceitar")}
+          >
+            {busy("aceitar", "Aceitar orçamento", "Aceitando…")}
+          </button>
+        </div>
+      </div>
+    </>
+  )
+
   return (
-    <form action={action} className="mt-8 flex max-w-[720px] flex-col gap-8">
+    <form
+      id={formId}
+      action={action}
+      className={embedded ? "flex flex-col gap-6" : "mt-8 flex max-w-[720px] flex-col gap-8"}
+      onSubmit={(event) => {
+        const submitter = (event.nativeEvent as SubmitEvent).submitter
+        if (submitter instanceof HTMLButtonElement && submitter.value === "recusar") {
+          if (!window.confirm("Recusar este orçamento? Ele fica como foi enviado.")) event.preventDefault()
+        }
+      }}
+    >
       {quoteId != null ? <input type="hidden" name="quote_id" value={quoteId} /> : null}
+      {returnTo ? <input type="hidden" name="retorno" value={returnTo} /> : null}
       <fieldset className="flex flex-col gap-4">
         <legend className="text-base text-ink">Cliente</legend>
         {customer ? (
@@ -379,56 +462,14 @@ export function QuoteForm({
           <dt className="text-muted">Desconto</dt>
           <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.discountCents) : "—"}</dd>
         </div>
-        <div className="flex justify-between gap-4 border-b border-line py-3">
+        <div className="flex items-baseline justify-between gap-4 py-4">
           <dt className="text-ink">Total</dt>
-          <dd className="font-mono text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
+          <dd className="font-mono text-2xl tabular-nums text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
         </div>
       </dl>
 
       {priced.ok ? null : <p className="text-sm text-muted">{priced.message}</p>}
-      {state?.error ? (
-        <p
-          ref={alertRef}
-          tabIndex={-1}
-          role="alert"
-          className="rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
-        >
-          {state.error}
-        </p>
-      ) : null}
-
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="submit"
-          name="acao"
-          value="salvar"
-          className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
-          disabled={pending}
-        >
-          {pending ? "Salvando…" : "Salvar orçamento"}
-        </button>
-        <button
-          type="submit"
-          name="acao"
-          value="aceitar"
-          className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
-          disabled={pending}
-          aria-busy={pending}
-        >
-          {pending ? "Aceitando…" : "Aceitar orçamento"}
-        </button>
-        {quoteId != null ? (
-          <button
-            type="submit"
-            name="acao"
-            value="recusar"
-            className="inline-flex h-11 items-center justify-center px-4 text-sm text-ink underline decoration-line underline-offset-4 disabled:opacity-60"
-            disabled={pending}
-          >
-            Recusar orçamento
-          </button>
-        ) : null}
-      </div>
+      {dockActions && footerSlot ? createPortal(actions, footerSlot) : dockActions ? null : actions}
     </form>
   )
 }

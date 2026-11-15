@@ -1,23 +1,18 @@
 "use client"
 
-import { useRouter } from "next/navigation"
 import { useState } from "react"
-import { createBrowserClient } from "@supabase/ssr"
+import { useRouter } from "next/navigation"
 import {
   commitProductFile,
   prepareProductFile,
   signProductFile,
 } from "@/app/(loja)/produtos/file-actions"
 import type { ProductFileItem } from "@/app/(loja)/produtos/read"
-import { publicSupabaseEnv } from "@/lib/supabase/env"
-
-function browserClient() {
-  const { url, key } = publicSupabaseEnv()
-  return createBrowserClient(url, key)
-}
+import { createClient } from "@/lib/supabase/server"
 
 async function uploadObject(path: string, file: File, upsert: boolean): Promise<string | null> {
-  const { error } = await browserClient().storage.from("product-files").upload(path, file, {
+  const supabase = await createClient()
+  const { error } = await supabase.storage.from("product-files").upload(path, file, {
     upsert,
     contentType: "application/octet-stream",
   })
@@ -26,7 +21,8 @@ async function uploadObject(path: string, file: File, upsert: boolean): Promise<
 }
 
 async function removeObject(path: string): Promise<void> {
-  await browserClient().storage.from("product-files").remove([path])
+  const supabase = await createClient()
+  await supabase.storage.from("product-files").remove([path])
 }
 
 export function ProductFiles({

@@ -1,25 +1,11 @@
-import { createServerClient } from "@supabase/ssr"
-import { cookies } from "next/headers"
+import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js"
 import { publicSupabaseEnv } from "@/lib/supabase/env"
 
-export async function createClient() {
-  const cookieStore = await cookies()
-  const { url, key } = publicSupabaseEnv()
+let client: SupabaseClient | null = null
 
-  return createServerClient(url, key, {
-    cookies: {
-      getAll() {
-        return cookieStore.getAll()
-      },
-      setAll(cookiesToSet) {
-        try {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options)
-          })
-        } catch {
-          // O proxy grava o cookie quando o Server Component não pode.
-        }
-      },
-    },
-  })
+export async function createClient() {
+  if (client) return client
+  const { url, key } = publicSupabaseEnv()
+  client = createSupabaseClient(url, key)
+  return client
 }

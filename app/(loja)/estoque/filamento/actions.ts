@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
@@ -42,7 +41,7 @@ async function invokeError(error: unknown, fallback: string): Promise<string> {
   return fallback
 }
 
-export async function buyFilament(
+export const buyFilament = clientAction(async function buyFilament(
   _state: FilamentFormState,
   formData: FormData,
 ): Promise<FilamentFormState> {
@@ -61,10 +60,15 @@ export async function buyFilament(
     "Não foi possível lançar a compra.",
   )
   if (result?.error) return result
-  redirect("/estoque/filamento?ok=compra")
-}
+  const returnTo = String(formData.get("return_to") ?? "/estoque").trim()
+  const target = returnTo.startsWith("/estoque") ? returnTo : "/estoque"
+  const url = new URL(target, "http://127.0.0.1")
+  url.searchParams.set("ok", "compra")
+  url.searchParams.delete("gaveta")
+  redirect(`${url.pathname}?${url.searchParams.toString()}`)
+})
 
-export async function adjustFilamentBalance(
+export const adjustFilamentBalance = clientAction(async function adjustFilamentBalance(
   _state: FilamentFormState,
   formData: FormData,
 ): Promise<FilamentFormState> {
@@ -82,5 +86,10 @@ export async function adjustFilamentBalance(
     "Não foi possível ajustar o saldo.",
   )
   if (result?.error) return result
-  redirect("/estoque/filamento?ok=ajuste")
-}
+  const returnTo = String(formData.get("return_to") ?? "/estoque").trim()
+  const target = returnTo.startsWith("/estoque") ? returnTo : "/estoque"
+  const url = new URL(target, "http://127.0.0.1")
+  url.searchParams.set("ok", "ajuste")
+  url.searchParams.delete("gaveta")
+  redirect(`${url.pathname}?${url.searchParams.toString()}`)
+})

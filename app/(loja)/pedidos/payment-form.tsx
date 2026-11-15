@@ -19,7 +19,7 @@ export function PaymentForm({ orderId }: { orderId: number }) {
   }, [state])
 
   return (
-    <form action={action} className="mt-8 flex flex-col gap-4">
+    <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="order_id" value={orderId} />
       <p id={`${nameId}-ajuda`} className="text-sm text-muted">
         A entrada é um pagamento menor que o total. Valor negativo é devolução.

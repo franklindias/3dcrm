@@ -1,5 +1,4 @@
-"use server"
-
+import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
@@ -43,7 +42,7 @@ function pieceDelta(raw: string): number | null {
   return value
 }
 
-export async function adjustShelfAction(
+export const adjustShelfAction = clientAction(async function adjustShelfAction(
   _state: ShelfFormState,
   formData: FormData,
 ): Promise<ShelfFormState> {
@@ -64,10 +63,10 @@ export async function adjustShelfAction(
   revalidatePath(`/produtos/${productId}`)
   revalidatePath("/produtos")
   revalidatePath("/painel")
-  redirect(`/produtos/${productId}?ok=ajustada`)
-}
+  redirect(`/produtos/${productId}?parte=prateleira&ok=ajustada`)
+})
 
-export async function setShelfMinimumAction(
+export const setShelfMinimumAction = clientAction(async function setShelfMinimumAction(
   _state: ShelfFormState,
   formData: FormData,
 ): Promise<ShelfFormState> {
@@ -88,10 +87,10 @@ export async function setShelfMinimumAction(
 
   revalidatePath(`/produtos/${productId}`)
   revalidatePath("/painel")
-  redirect(`/produtos/${productId}?ok=minimo`)
-}
+  redirect(`/produtos/${productId}?parte=prateleira&ok=minimo`)
+})
 
-export async function archiveProductAction(
+export const archiveProductAction = clientAction(async function archiveProductAction(
   _state: ShelfFormState,
   formData: FormData,
 ): Promise<ShelfFormState> {
@@ -109,4 +108,4 @@ export async function archiveProductAction(
   revalidatePath("/produtos")
   revalidatePath("/pedidos")
   redirect(`/produtos/${productId}?ok=arquivado`)
-}
+})
