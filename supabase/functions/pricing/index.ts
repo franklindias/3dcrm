@@ -66,7 +66,7 @@ const requestBody = z.union([
   z.object({
     action: z.literal("save"),
     ...withPrinter,
-    baseCents: z.number().int().nonnegative().nullable(),
+    baseCents: z.number().int().nonnegative(),
   }),
   z.object({ action: z.literal("recalculate"), productId: z.number().int().positive() }),
   z.object({
@@ -341,20 +341,19 @@ async function save(supabase: SupabaseClient, command: Extract<Command, { action
   const loaded = await loadQuote(supabase, { ...command, machine: printer })
   if ("error" in loaded) return json({ error: loaded.error }, 400)
 
-  const keepBase = command.baseCents != null
   const productId = await persist(
     supabase,
     command,
     loaded.quote,
-    keepBase ? command.baseCents : loaded.quote.suggestedCents,
+    command.baseCents,
     loaded.rates,
     loaded.inputs,
-    keepBase,
+    true,
   )
   return json({
     productId,
     suggestedCents: loaded.quote.suggestedCents,
-    baseCents: keepBase ? command.baseCents : loaded.quote.suggestedCents,
+    baseCents: command.baseCents,
   })
 }
 

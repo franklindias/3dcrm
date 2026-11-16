@@ -3,7 +3,7 @@ import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { formatCents, parseGrams, parseReaisToCents } from "@/lib/money"
+import { centsToReaisInput, formatCents, parseGrams, parseReaisToCents } from "@/lib/money"
 
 export type ProductFormState = { error: string } | null
 
@@ -120,12 +120,10 @@ export const saveProduct = clientAction(async function saveProduct(_state: Produ
     return { error: "Não foi possível salvar o produto." }
   }
 
-  let baseCents: number | null = null
   const rawBase = String(formData.get("preco_base") ?? "").trim()
-  if (rawBase) {
-    baseCents = parseReaisToCents(rawBase)
-    if (baseCents == null) return { error: "Informe o preço base em reais. Exemplo: 29,27." }
-  }
+  if (!rawBase) return { error: "Informe o preço base em reais. Exemplo: 29,27." }
+  const baseCents = parseReaisToCents(rawBase)
+  if (baseCents == null) return { error: "Informe o preço base em reais. Exemplo: 29,27." }
 
   const { supabase, accessToken } = await requireSession()
   const stock = await supabase.from("filaments").select("type, color")
@@ -195,7 +193,7 @@ const memoryFields = [
 ] as const
 
 export type PricePreview =
-  | { suggested: string; memory: { label: string; amount: string }[] }
+  | { suggested: string; baseInput: string; memory: { label: string; amount: string }[] }
   | { error: string }
 
 function previewMemory(value: unknown): { label: string; amount: string }[] | null {
@@ -233,5 +231,9 @@ export async function previewProductPrice(input: {
   if (typeof suggestedCents !== "number" || !Number.isSafeInteger(suggestedCents) || !memory) {
     return { error: "Não foi possível calcular o preço." }
   }
-  return { suggested: formatCents(suggestedCents), memory }
+  return {
+    suggested: formatCents(suggestedCents),
+    baseInput: centsToReaisInput(suggestedCents),
+    memory,
+  }
 }

@@ -74,12 +74,18 @@ function previewPayload(input: {
   packaging: PackagingDraft[]
   handlingMinutes: string
 }) {
+  // Linhas incompletas ficam de fora da simulação; o cálculo não para por causa delas.
   const filaments = []
   for (const line of input.filaments) {
+    const type = line.type.trim()
+    const color = line.color.trim()
     const grams = wholeNumber(line.grams)
-    if (!line.type.trim() || !line.color.trim() || grams == null || grams <= 0) return null
-    filaments.push({ type: line.type.trim(), color: line.color.trim(), grams })
+    if (!type && !color && !line.grams.trim()) continue
+    if (!type || !color || grams == null || grams <= 0) continue
+    filaments.push({ type, color, grams })
   }
+  if (filaments.length === 0) return null
+
   const minutes = wholeNumber(input.minutes)
   const handlingMinutes = wholeNumber(input.handlingMinutes)
   const printerId = Number(input.printerId)
@@ -90,13 +96,13 @@ function previewPayload(input: {
     if (!line.skuId.trim() && !line.quantity.trim()) continue
     const quantity = wholeNumber(line.quantity)
     const skuId = Number(line.skuId)
-    if (!Number.isInteger(skuId) || skuId <= 0 || quantity == null || quantity <= 0) return null
+    if (!Number.isInteger(skuId) || skuId <= 0 || quantity == null || quantity <= 0) continue
     packaging.push({ skuId, quantity })
   }
 
   return {
     productId: input.productId,
-    name: input.name.trim(),
+    name: input.name.trim() || "Produto",
     availability: input.availability,
     filaments,
     minutes,
@@ -125,11 +131,13 @@ export function ProductForm({
   const [printerId, setPrinterId] = useState(defaults.printerId)
   const [handlingMinutes, setHandlingMinutes] = useState(defaults.handlingMinutes)
   const [suggested, setSuggested] = useState(defaults.suggested)
+  const [base, setBase] = useState(defaults.base)
   const [memory, setMemory] = useState(defaults.memory)
   const [previewNote, setPreviewNote] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const errorRef = useRef<HTMLParagraphElement>(null)
   const nameRef = useRef(defaults.name)
+  const baseTouched = useRef(Boolean(defaults.base.trim()))
   const previewTicket = useRef(0)
 
   useEffect(() => {
@@ -149,6 +157,7 @@ export function ProductForm({
     })
     if (!payload) {
       setPreviewNote(null)
+      setPreviewing(false)
       return
     }
     const timer = window.setTimeout(() => {
@@ -164,6 +173,7 @@ export function ProductForm({
           setPreviewNote(null)
           setSuggested(result.suggested)
           setMemory(result.memory)
+          if (!baseTouched.current) setBase(result.baseInput)
         })
         .catch((error: unknown) => {
           if (error instanceof RedirectSignal || ticket !== previewTicket.current) return
@@ -360,7 +370,12 @@ export function ProductForm({
                   />
                 </Field>
               </div>
-              {!showPrice ? <input type="hidden" name="impressora" value={printerId} /> : null}
+              {!showPrice ? (
+                <>
+                  <input type="hidden" name="impressora" value={printerId} />
+                  <input type="hidden" name="preco_base" value={base} />
+                </>
+              ) : null}
 
               <div className="flex flex-col gap-4 border-t border-line pt-6">
                 <h2 className="text-base text-ink">Embalagem</h2>
@@ -495,30 +510,52 @@ export function ProductForm({
             )}
           </div>
           <h3 className="mt-6 text-[13px] text-muted">Preço sugerido</h3>
-          {suggested ? (
-            <p className="mt-2 font-mono text-3xl tabular-nums leading-none text-ink">
-              {suggested}
-            </p>
+          {previewing ? (
+            <div className="mt-3" aria-busy="true" aria-live="polite">
+              <p className="sr-only">Calculando o preço sugerido…</p>
+              <div className="skeleton h-9 w-40" />
+              <div className="mt-6 flex flex-col gap-2">
+                {Array.from({ length: 8 }, (_, index) => (
+                  <div key={index} className="flex items-center justify-between gap-4 border-t border-line py-2">
+                    <div className="skeleton h-4 w-24" />
+                    <div className="skeleton h-4 w-16" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : suggested ? (
+            <>
+              <p className="mt-2 font-mono text-3xl tabular-nums leading-none text-ink">
+                {suggested}
+              </p>
+              {previewNote ? (
+                <p role="status" className="mt-3 text-sm text-muted">
+                  {previewNote}
+                </p>
+              ) : null}
+              {memory ? (
+                <dl className="mt-6">
+                  {memory.map((line) => (
+                    <div key={line.label} className="flex items-baseline justify-between gap-4 border-t border-line py-2 text-sm">
+                      <dt className="text-muted">{line.label}</dt>
+                      <dd className="font-mono tabular-nums text-ink">{line.amount}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </>
           ) : (
-            <p className="mt-3 text-base leading-relaxed text-muted">
-              {previewing ? "Calculando…" : "Preencha a composição e a impressora para ver o preço."}
-            </p>
+            <>
+              <p className="mt-3 text-base leading-relaxed text-muted">
+                Preencha a composição e a impressora para ver o preço.
+              </p>
+              {previewNote ? (
+                <p role="status" className="mt-3 text-sm text-muted">
+                  {previewNote}
+                </p>
+              ) : null}
+            </>
           )}
-          {previewNote ? (
-            <p role="status" className="mt-3 text-sm text-muted">
-              {previewNote}
-            </p>
-          ) : null}
-          {memory ? (
-            <dl className="mt-6">
-              {memory.map((line) => (
-                <div key={line.label} className="flex items-baseline justify-between gap-4 border-t border-line py-2 text-sm">
-                  <dt className="text-muted">{line.label}</dt>
-                  <dd className="font-mono tabular-nums text-ink">{line.amount}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
           <div className="mt-6 flex flex-col gap-2 border-t border-line pt-6">
             <label htmlFor="preco_base" className="text-[13px] text-ink">
               Preço base
@@ -528,14 +565,17 @@ export function ProductForm({
               name="preco_base"
               form="produto"
               inputMode="decimal"
-              defaultValue={defaults.base}
-              disabled={suggested == null}
-              required={defaults.suggested != null}
+              required
+              value={base}
+              onChange={(event) => {
+                baseTouched.current = true
+                setBase(event.target.value)
+              }}
               aria-describedby="preco-base-dica"
               className="field font-mono tabular-nums"
             />
             <p id="preco-base-dica" className="text-sm text-muted">
-              Nasce do preço sugerido. Você pode ajustar.
+              Obrigatório para salvar. Começa no sugerido e você pode ajustar.
             </p>
           </div>
       </aside>
