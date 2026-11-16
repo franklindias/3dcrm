@@ -7,6 +7,7 @@ import {
   type ProductListState,
   type ProductSortColumn,
 } from "@/app/(loja)/produtos/query"
+import { ProductRowActions } from "@/app/(loja)/produtos/product-row-actions"
 import { readCatalog, type CatalogItem } from "@/app/(loja)/produtos/read"
 import { Card } from "@/components/card"
 import { ListPagination } from "@/components/list-pagination"
@@ -73,6 +74,7 @@ function ProductListSkeleton() {
             <span key={column.id}>{column.label}</span>
           ))}
           <span>Situação</span>
+          <span>Ações</span>
         </div>
         {Array.from({ length: 8 }, (_, index) => (
           <div key={index} className="border-b border-line px-6 py-3 last:border-b-0">
@@ -296,6 +298,9 @@ async function renderResults(raw: RouteSearch) {
                   <th scope="col" className="h-10 border-b border-line bg-surface px-6 text-start font-normal text-muted">
                     Situação
                   </th>
+                  <th scope="col" className="h-10 border-b border-line bg-surface px-6 text-start font-normal text-muted">
+                    Ações
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -320,6 +325,11 @@ async function renderResults(raw: RouteSearch) {
                         {!item.staleCost && !item.archived ? <span className="text-muted">—</span> : null}
                       </span>
                       <Link href={rowHref(item)} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
+                    </td>
+                    <td className="relative border-b border-line px-6 py-1">
+                      <div className="relative z-10">
+                        <ProductRowActions productId={item.id} name={item.name} />
+                      </div>
                     </td>
                   </tr>
                 ))}

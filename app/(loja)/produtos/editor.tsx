@@ -10,7 +10,7 @@ import {
 } from "@/app/(loja)/produtos/query"
 import { ProductForm } from "@/app/(loja)/produtos/product-form"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
-import { ProductDeleteForm } from "@/app/(loja)/produtos/product-delete-form"
+import { ProductDeleteButton } from "@/app/(loja)/produtos/product-delete-form"
 import { ShelfAdjustForm, ShelfMinimumForm, ShelfPanel } from "@/app/(loja)/produtos/shelf-panel"
 import { RecalculateForm } from "@/app/(loja)/produtos/recalculate-form"
 import { readProductDraft } from "@/app/(loja)/produtos/read"
@@ -82,7 +82,7 @@ async function renderEditor(
   return (
     <>
     <InertWhenDrawer>
-    <article className={formVisible ? "enter pb-24" : "enter"}>
+    <article className={draft.productId != null || formVisible ? "enter pb-24" : "enter"}>
       <p className="mb-4">
         <Link href={draft.backHref} className="text-sm text-ink underline decoration-line underline-offset-4">
           Voltar aos produtos
@@ -143,13 +143,19 @@ async function renderEditor(
           </div>
         </Card>
       ) : null}
-      {draft.productId != null ? (
-        <div className={formVisible ? "mt-10" : "mt-8"}>
-          <ProductDeleteForm productId={draft.productId} availability={draft.availability} />
-        </div>
-      ) : null}
     </article>
     </InertWhenDrawer>
+    {!formVisible && draft.productId != null ? (
+      <div
+        role="region"
+        aria-label="Ações do produto"
+        className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface min-[720px]:left-[232px]"
+      >
+        <div className="flex flex-wrap items-center justify-start gap-3 px-4 py-3 min-[720px]:px-8">
+          <ProductDeleteButton productId={draft.productId} availability={draft.availability} />
+        </div>
+      </div>
+    ) : null}
     {shelfDrawer && draft.productId != null ? (
       <Drawer
         title={shelfDrawer === "ajuste" ? "Ajustar prateleira" : "Marcar mínimo"}

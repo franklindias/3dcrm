@@ -1,6 +1,7 @@
 "use client"
 
 import { DotsThreeVertical } from "@phosphor-icons/react"
+import Link from "next/link"
 import { useActionState, useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useHoldDrawerLock } from "@/components/drawer-lock"
@@ -20,6 +21,7 @@ export type RowMenuConfirm = {
 export type RowMenuItem = {
   label: string
   destructive?: boolean
+  href?: string
   confirm?: RowMenuConfirm
 }
 
@@ -112,23 +114,35 @@ export function RowMenu({ label, items }: { label: string; items: readonly RowMe
           {items.map((item) => {
             const separator = Boolean(item.destructive && passedOrdinary)
             if (!item.destructive) passedOrdinary = true
+            const className = [
+              "flex h-11 w-full items-center px-3 text-left text-[13px]",
+              item.destructive ? "text-failure" : "text-ink",
+            ].join(" ")
             return (
               <div key={item.label}>
                 {separator ? <div role="separator" className="my-1 border-t border-line" /> : null}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={[
-                    "flex h-11 w-full items-center px-3 text-left text-[13px]",
-                    item.destructive ? "text-failure" : "text-ink",
-                  ].join(" ")}
-                  onClick={() => {
-                    setOpen(false)
-                    if (item.confirm) setConfirming(item.confirm)
-                  }}
-                >
-                  {item.label}
-                </button>
+                {item.href ? (
+                  <Link
+                    href={item.href}
+                    role="menuitem"
+                    className={className}
+                    onClick={() => setOpen(false)}
+                  >
+                    {item.label}
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={className}
+                    onClick={() => {
+                      setOpen(false)
+                      if (item.confirm) setConfirming(item.confirm)
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                )}
               </div>
             )
           })}
@@ -147,7 +161,7 @@ export function RowMenu({ label, items }: { label: string; items: readonly RowMe
   )
 }
 
-function ConfirmDialog({ confirm, onClose }: { confirm: RowMenuConfirm; onClose: () => void }) {
+export function ConfirmDialog({ confirm, onClose }: { confirm: RowMenuConfirm; onClose: () => void }) {
   const titleId = useId()
   const descriptionId = useId()
   const panelRef = useRef<HTMLDivElement>(null)

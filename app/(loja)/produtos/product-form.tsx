@@ -4,6 +4,7 @@ import { RedirectSignal } from "@/lib/nav"
 import { useActionState, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { previewProductPrice, saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
+import { ProductDeleteButton } from "@/app/(loja)/produtos/product-delete-form"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
 import type { Choice, FilamentDraft, FilamentOption, MemoryLine, PackagingDraft, ProductFileItem } from "@/app/(loja)/produtos/read"
 
@@ -586,7 +587,12 @@ export function ProductForm({
       aria-label="Ações do produto"
       className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface min-[720px]:left-[232px]"
     >
-      <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-3 min-[720px]:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 min-[720px]:px-8">
+        <div>
+          {defaults.productId != null ? (
+            <ProductDeleteButton productId={defaults.productId} availability={defaults.availability} />
+          ) : null}
+        </div>
         <button
           type="submit"
           form="produto"

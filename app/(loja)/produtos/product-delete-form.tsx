@@ -1,58 +1,64 @@
 "use client"
 
-import { useActionState, useEffect, useRef } from "react"
-import { deleteProductAction, type ShelfFormState } from "@/app/(loja)/produtos/shelf-actions"
+import { useState } from "react"
+import { deleteProductAction } from "@/app/(loja)/produtos/shelf-actions"
+import { ConfirmDialog, type RowMenuConfirm } from "@/components/row-menu"
 
-export function ProductDeleteForm({
+function deleteConfirm(
+  productId: number,
+  availability: "for_sale" | "made_to_order",
+): RowMenuConfirm {
+  return {
+    title: "Apagar este produto?",
+    description: `Só dá para apagar sem pedido, orçamento ou reposição${
+      availability === "for_sale" ? ", e com a prateleira em zero" : ""
+    }. Com histórico, arquive. Isso não dá para desfazer.`,
+    confirmLabel: "Apagar produto",
+    pendingLabel: "Apagando…",
+    action: deleteProductAction,
+    fields: [{ name: "product_id", value: String(productId) }],
+  }
+}
+
+export function ProductDeleteButton({
   productId,
   availability,
 }: {
   productId: number
   availability: "for_sale" | "made_to_order"
 }) {
-  const [state, action, pending] = useActionState<ShelfFormState, FormData>(deleteProductAction, null)
-  const errorRef = useRef<HTMLParagraphElement>(null)
-
-  useEffect(() => {
-    if (state?.error) errorRef.current?.focus()
-  }, [state])
+  const [open, setOpen] = useState(false)
 
   return (
-    <form
-      action={action}
-      className="flex max-w-[720px] flex-col gap-4 border-t border-line pt-6"
-      onSubmit={(event) => {
-        if (!window.confirm("Apagar este produto? Isso não dá para desfazer.")) {
-          event.preventDefault()
-        }
-      }}
-    >
-      <input type="hidden" name="product_id" value={productId} />
-      <div className="flex flex-col gap-2">
-        <h2 className="text-base text-ink">Apagar produto</h2>
-        <p className="text-sm text-muted">
-          Só dá para apagar sem pedido, orçamento ou reposição
-          {availability === "for_sale" ? ", e com a prateleira em zero" : ""}. Com histórico, arquive.
-        </p>
-      </div>
-      {state?.error ? (
-        <p
-          ref={errorRef}
-          tabIndex={-1}
-          role="alert"
-          className="rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
-        >
-          {state.error}
-        </p>
-      ) : null}
+    <>
       <button
-        type="submit"
-        className="inline-flex h-11 items-center justify-center self-start rounded-[6px] border border-line bg-surface px-4 text-sm text-failure disabled:opacity-60"
-        disabled={pending}
-        aria-busy={pending}
+        type="button"
+        className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-failure"
+        onClick={() => setOpen(true)}
       >
-        {pending ? "Apagando…" : "Apagar produto"}
+        Apagar produto
       </button>
-    </form>
+      {open ? (
+        <ConfirmDialog
+          confirm={deleteConfirm(productId, availability)}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   )
+}
+
+export function productDeleteConfirm(
+  productId: number,
+  name: string,
+): RowMenuConfirm {
+  return {
+    title: `Apagar ${name}?`,
+    description:
+      "Só dá para apagar sem pedido, orçamento ou reposição, e com a prateleira em zero. Com histórico, arquive. Isso não dá para desfazer.",
+    confirmLabel: "Apagar produto",
+    pendingLabel: "Apagando…",
+    action: deleteProductAction,
+    fields: [{ name: "product_id", value: String(productId) }],
+  }
 }
