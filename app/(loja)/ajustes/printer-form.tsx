@@ -42,6 +42,25 @@ export function PrinterForm({ returnTo }: { returnTo?: string }) {
   return (
     <form ref={formRef} action={action} className="flex flex-col gap-4">
       {returnTo ? <input type="hidden" name="retorno" value={returnTo} /> : null}
+      <div className="flex flex-col gap-2">
+        <label htmlFor="name" className="text-sm text-ink">
+          Nome
+        </label>
+        <input
+          id="name"
+          name="name"
+          type="text"
+          autoComplete="off"
+          required
+          maxLength={80}
+          aria-invalid={invalidField === "name" || undefined}
+          aria-describedby={invalidField === "name" ? "name-dica impressora-erro" : "name-dica"}
+          className="field"
+        />
+        <p id="name-dica" className="text-sm text-muted">
+          Como a máquina aparece na escolha. Exemplo: Bambu.
+        </p>
+      </div>
       {fields.map((field) => {
         const invalid = invalidField === field.id
         const hintId = `${field.id}-dica`

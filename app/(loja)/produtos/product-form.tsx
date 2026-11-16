@@ -1,7 +1,7 @@
 "use client"
 
 import { RedirectSignal } from "@/lib/nav"
-import { useActionState, useEffect, useRef, useState, type FormEvent } from "react"
+import { useActionState, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { previewProductPrice, saveProduct, type ProductFormState } from "@/app/(loja)/produtos/actions"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
@@ -118,7 +118,6 @@ export function ProductForm({
   const showComposition = section === "composicao" || section === "all"
   const showPrice = section === "preco" || section === "all"
   const [state, action, pending] = useActionState<ProductFormState, FormData>(saveProduct, null)
-  const [pendingAction, setPendingAction] = useState<"calcular" | "salvar" | null>(null)
   const [availability, setAvailability] = useState(defaults.availability)
   const [filaments, setFilaments] = useState(defaults.filaments)
   const [packaging, setPackaging] = useState(defaults.packaging)
@@ -128,9 +127,9 @@ export function ProductForm({
   const [suggested, setSuggested] = useState(defaults.suggested)
   const [memory, setMemory] = useState(defaults.memory)
   const [previewNote, setPreviewNote] = useState<string | null>(null)
+  const [previewing, setPreviewing] = useState(false)
   const errorRef = useRef<HTMLParagraphElement>(null)
   const nameRef = useRef(defaults.name)
-  const previewStarted = useRef(false)
   const previewTicket = useRef(0)
 
   useEffect(() => {
@@ -138,14 +137,6 @@ export function ProductForm({
   }, [state])
 
   useEffect(() => {
-    if (!pending) setPendingAction(null)
-  }, [pending])
-
-  useEffect(() => {
-    if (!previewStarted.current) {
-      previewStarted.current = true
-      return
-    }
     const payload = previewPayload({
       productId: defaults.productId,
       name: nameRef.current,
@@ -156,9 +147,13 @@ export function ProductForm({
       packaging,
       handlingMinutes,
     })
-    if (!payload) return
+    if (!payload) {
+      setPreviewNote(null)
+      return
+    }
     const timer = window.setTimeout(() => {
       const ticket = ++previewTicket.current
+      setPreviewing(true)
       void previewProductPrice(payload)
         .then((result) => {
           if (ticket !== previewTicket.current) return
@@ -173,6 +168,9 @@ export function ProductForm({
         .catch((error: unknown) => {
           if (error instanceof RedirectSignal || ticket !== previewTicket.current) return
           setPreviewNote("Não foi possível calcular o preço.")
+        })
+        .finally(() => {
+          if (ticket === previewTicket.current) setPreviewing(false)
         })
     }, 400)
     return () => window.clearTimeout(timer)
@@ -190,12 +188,6 @@ export function ProductForm({
     id: "produto",
     action,
     autoComplete: "off" as const,
-    onSubmit: (event: FormEvent<HTMLFormElement>) => {
-      const submitter = (event.nativeEvent as SubmitEvent).submitter
-      if (submitter instanceof HTMLButtonElement && (submitter.value === "calcular" || submitter.value === "salvar")) {
-        setPendingAction(submitter.value)
-      }
-    },
   }
 
   return (
@@ -367,35 +359,8 @@ export function ProductForm({
                     className="field font-mono tabular-nums"
                   />
                 </Field>
-                <div className="min-[720px]:col-span-2">
-                  <Field id="impressora" label="Impressora">
-                    <select
-                      id="impressora"
-                      name="impressora"
-                      required
-                      value={printerId}
-                      onChange={(event) => setPrinterId(event.target.value)}
-                      className="field"
-                    >
-                      <option value="">Escolha a impressora</option>
-                      {defaults.printers.map((printer) => (
-                        <option key={printer.id} value={printer.id}>
-                          {printer.label}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                </div>
               </div>
-              {defaults.printers.length === 0 ? (
-                <p className="text-sm text-muted">
-                  Nenhuma impressora ainda.{" "}
-                  <Link href="/ajustes" className="text-ink underline decoration-line underline-offset-4">
-                    Cadastre a máquina
-                  </Link>{" "}
-                  para calcular a depreciação.
-                </p>
-              ) : null}
+              {!showPrice ? <input type="hidden" name="impressora" value={printerId} /> : null}
 
               <div className="flex flex-col gap-4 border-t border-line pt-6">
                 <h2 className="text-base text-ink">Embalagem</h2>
@@ -470,7 +435,6 @@ export function ProductForm({
                 </div>
               ))}
               <input name="minutos" value={minutes} readOnly />
-              <input name="impressora" value={printerId} readOnly />
               <input name="manipulacao" value={handlingMinutes} readOnly />
               {packaging.map((line, index) => (
                 <div key={index}>
@@ -496,13 +460,49 @@ export function ProductForm({
             : "max-w-[720px] border border-line bg-surface p-6"
         }
       >
-          <h2 className="text-[13px] text-muted">Preço sugerido</h2>
+          <h2 className="text-[13px] text-muted">Simulação de preço</h2>
+          <div className="mt-4">
+            <Field id="impressora" label="Impressora">
+              <select
+                id="impressora"
+                name="impressora"
+                form="produto"
+                required
+                value={printerId}
+                onChange={(event) => setPrinterId(event.target.value)}
+                className="field"
+              >
+                <option value="">Escolha a impressora</option>
+                {defaults.printers.map((printer) => (
+                  <option key={printer.id} value={printer.id}>
+                    {printer.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {defaults.printers.length === 0 ? (
+              <p className="mt-2 text-sm text-muted">
+                Nenhuma impressora ainda.{" "}
+                <Link href="/ajustes?aba=impressoras" className="text-ink underline decoration-line underline-offset-4">
+                  Cadastre a máquina
+                </Link>{" "}
+                para simular a depreciação.
+              </p>
+            ) : (
+              <p className="mt-2 text-sm text-muted">
+                Só para a simulação. A máquina da impressão é escolhida na fila.
+              </p>
+            )}
+          </div>
+          <h3 className="mt-6 text-[13px] text-muted">Preço sugerido</h3>
           {suggested ? (
             <p className="mt-2 font-mono text-3xl tabular-nums leading-none text-ink">
               {suggested}
             </p>
           ) : (
-            <p className="mt-3 text-base leading-relaxed text-muted">Calcule para ver o preço sugerido.</p>
+            <p className="mt-3 text-base leading-relaxed text-muted">
+              {previewing ? "Calculando…" : "Preencha a composição e a impressora para ver o preço."}
+            </p>
           )}
           {previewNote ? (
             <p role="status" className="mt-3 text-sm text-muted">
@@ -550,26 +550,11 @@ export function ProductForm({
         <button
           type="submit"
           form="produto"
-          name="acao"
-          value="calcular"
-          className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink disabled:opacity-60"
-          disabled={pending}
-          aria-busy={pending && pendingAction === "calcular"}
-          onClick={() => setPendingAction("calcular")}
-        >
-          {pending && pendingAction === "calcular" ? "Calculando…" : "Calcular"}
-        </button>
-        <button
-          type="submit"
-          form="produto"
-          name="acao"
-          value="salvar"
           className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm disabled:opacity-60"
           disabled={pending}
-          aria-busy={pending && pendingAction === "salvar"}
-          onClick={() => setPendingAction("salvar")}
+          aria-busy={pending}
         >
-          {pending && pendingAction === "salvar" ? "Salvando…" : "Salvar produto"}
+          {pending ? "Salvando…" : "Salvar produto"}
         </button>
       </div>
     </div>

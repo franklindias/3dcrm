@@ -103,9 +103,9 @@ Aceite: sessão expirada volta ao login. A casca segue [docs/design.md](design.m
 
 ### 2. Parâmetros e impressoras
 
-kWh, taxas, custo-hora, X, e impressora com preço, vida útil e watts.
+kWh, taxas, custo-hora, X, e impressora com nome, preço, vida útil e watts.
 
-Aceite: vida útil zero não grava.
+Aceite: vida útil zero não grava. Sem nome não grava.
 
 ### 3. Produto e calculadora
 

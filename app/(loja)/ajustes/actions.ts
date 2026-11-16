@@ -67,6 +67,11 @@ export const saveShopSettings = clientAction(async function saveShopSettings(_st
 export const savePrinter = clientAction(async function savePrinter(_state: FieldState, formData: FormData): Promise<FieldState> {
   const shop = await requireShop()
 
+  const name = readField(formData, "name").trim()
+  if (!name || name.length > 80) {
+    return { error: "Informe o nome da impressora.", field: "name" }
+  }
+
   const purchasePriceCentavos = parseReaisToCentavos(readField(formData, "purchase_price"))
   if (purchasePriceCentavos === null) {
     return { error: "Informe o preço de compra em reais. Exemplo: 3.000,00.", field: "purchase_price" }
@@ -82,13 +87,17 @@ export const savePrinter = clientAction(async function savePrinter(_state: Field
     return { error: "Informe a potência em watts. Exemplo: 120.", field: "watts" }
   }
 
-  const decision = acceptPrinter({ purchasePriceCentavos, usefulLifeHours, watts })
+  const decision = acceptPrinter({ name, purchasePriceCentavos, usefulLifeHours, watts })
   if (!decision.accepted) {
-    return { error: decision.message, field: "useful_life_hours" }
+    return {
+      error: decision.message,
+      field: decision.message.includes("nome") ? "name" : "useful_life_hours",
+    }
   }
 
   const { error } = await shop.supabase.from("printers").insert({
     owner_id: shop.ownerId,
+    name,
     purchase_price_centavos: purchasePriceCentavos,
     useful_life_hours: usefulLifeHours,
     watts,

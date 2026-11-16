@@ -209,6 +209,7 @@ export function openSale(input: {
 }
 
 export type PrinterDraft = {
+  name: string
   purchasePriceCentavos: number
   usefulLifeHours: number
   watts: number
@@ -219,6 +220,11 @@ export type PrinterDecision =
   | { accepted: false; message: string }
 
 export function acceptPrinter(printer: PrinterDraft): PrinterDecision {
+  const name = printer.name.trim()
+  if (!name || name.length > 80) {
+    return { accepted: false, message: "Informe o nome da impressora." }
+  }
+
   if (!(printer.usefulLifeHours > 0)) {
     return {
       accepted: false,

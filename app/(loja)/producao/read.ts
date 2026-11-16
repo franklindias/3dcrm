@@ -90,8 +90,10 @@ function embeddedName(value: unknown): string {
   return typeof name === "string" ? name : ""
 }
 
-function printerLabel(printer: { watts: number; purchase_price_centavos: number } | undefined): string {
+function printerLabel(printer: { name?: string; watts: number; purchase_price_centavos: number } | undefined): string {
   if (!printer) return "Impressora"
+  const name = printer.name?.trim()
+  if (name) return name
   return `${printer.watts} W · ${formatCents(printer.purchase_price_centavos)}`
 }
 
@@ -243,7 +245,7 @@ export async function readProduction(): Promise<{
     replenishmentIds.length === 0
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("production_attempts").select("replenishment_id, printer_id, grams, created_at").in("replenishment_id", replenishmentIds),
-    supabase.from("printers").select("id, watts, purchase_price_centavos").order("id", { ascending: true }),
+    supabase.from("printers").select("id, name, watts, purchase_price_centavos").order("name", { ascending: true }),
     orderIds.length === 0
       ? Promise.resolve({ data: [], error: null })
       : supabase.from("payments").select("order_id, amount_cents").in("order_id", orderIds),
@@ -283,12 +285,16 @@ export async function readProduction(): Promise<{
     productName.set(id, product.name)
     minutesByProduct.set(id, asInt(product.print_minutes) ?? 0)
   }
-  const printerById = new Map<number, { watts: number; purchase_price_centavos: number }>()
+  const printerById = new Map<number, { name: string; watts: number; purchase_price_centavos: number }>()
   const printerOptions: PrinterOption[] = []
-  for (const printer of (printers ?? []) as { id: number; watts: number; purchase_price_centavos: number | string }[]) {
+  for (const printer of (printers ?? []) as { id: number; name?: string; watts: number; purchase_price_centavos: number | string }[]) {
     const price = asInt(printer.purchase_price_centavos)
     if (price == null) continue
-    const machine = { watts: printer.watts, purchase_price_centavos: price }
+    const machine = {
+      name: String(printer.name ?? "").trim() || `Impressora ${printer.id}`,
+      watts: printer.watts,
+      purchase_price_centavos: price,
+    }
     printerById.set(printer.id, machine)
     printerOptions.push({ id: printer.id, label: printerLabel(machine) })
   }

@@ -252,8 +252,26 @@ Deno.test("a compra aparece em gastos pelo valor pago", () => {
   assertEquals(segunda.expense, { occurredOn: "2026-11-14", amountCents: 5000 })
 })
 
+Deno.test("impressora sem nome não é aceita", () => {
+  const decision = acceptPrinter({
+    name: "  ",
+    purchasePriceCentavos: 300_000,
+    usefulLifeHours: 5000,
+    watts: 120,
+  })
+
+  if (decision.accepted !== false) {
+    throw new Error("a impressora sem nome foi aceita")
+  }
+
+  if (decision.message !== "Informe o nome da impressora.") {
+    throw new Error(`mensagem inesperada: ${decision.message}`)
+  }
+})
+
 Deno.test("vida útil de zero horas não é aceita", () => {
   const decision = acceptPrinter({
+    name: "Bambu",
     purchasePriceCentavos: 300_000,
     usefulLifeHours: 0,
     watts: 120,

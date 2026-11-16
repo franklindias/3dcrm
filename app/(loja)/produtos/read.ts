@@ -215,7 +215,6 @@ type ProductRow = {
   name: string
   availability: string
   print_minutes: number | string
-  printer_id: number | string
   handling_minutes: number | string
   failure_rate: number | string
   profit_rate: number | string
@@ -236,7 +235,7 @@ export async function readProductDraft(productId: number | null): Promise<
     : supabase
         .from("products")
         .select(
-          "id, name, availability, print_minutes, printer_id, handling_minutes, failure_rate, profit_rate, tax_rate, suggested_cents, base_cents, quote_memory, quote_inputs, archived_at",
+          "id, name, availability, print_minutes, handling_minutes, failure_rate, profit_rate, tax_rate, suggested_cents, base_cents, quote_memory, quote_inputs, archived_at",
         )
         .eq("id", productId)
         .maybeSingle()
@@ -261,8 +260,8 @@ export async function readProductDraft(productId: number | null): Promise<
         .maybeSingle(),
       supabase
         .from("printers")
-        .select("id, purchase_price_centavos, useful_life_hours, watts")
-        .order("id", { ascending: true }),
+        .select("id, name, purchase_price_centavos, useful_life_hours, watts")
+        .order("name", { ascending: true }),
       supabase.from("skus").select("id, name, unit_cost_cents").order("name", { ascending: true }),
       productQuery,
       productId == null
@@ -334,13 +333,13 @@ export async function readProductDraft(productId: number | null): Promise<
   }))
 
   const printers = (printersResult.data ?? []).map((row) => {
-    const price = asInt(row.purchase_price_centavos)
+    const name = String(row.name ?? "").trim() || "Impressora"
     const hours = asInt(row.useful_life_hours)
     const watts = asInt(row.watts)
     const integer = new Intl.NumberFormat("pt-BR")
     return {
       id: String(row.id),
-      label: `${price == null ? "—" : formatCents(price)} · ${hours == null ? "—" : integer.format(hours)} h · ${watts == null ? "—" : integer.format(watts)} W`,
+      label: `${name} · ${hours == null ? "—" : integer.format(hours)} h · ${watts == null ? "—" : integer.format(watts)} W`,
     }
   })
   const skus = (skusResult.data ?? []).map((row) => {
@@ -362,7 +361,7 @@ export async function readProductDraft(productId: number | null): Promise<
       filaments: filaments.length > 0 ? filaments : [emptyFilament],
       filamentOptions,
       minutes: product ? String(asInt(product.print_minutes) ?? "") : "",
-      printerId: product ? String(product.printer_id) : "",
+      printerId: printers[0]?.id ?? "",
       packaging: packaging.length > 0 ? packaging : [emptyPackaging],
       handlingMinutes: product ? String(asInt(product.handling_minutes) ?? "") : "",
       base: baseCents == null ? "" : formatCentavos(baseCents),

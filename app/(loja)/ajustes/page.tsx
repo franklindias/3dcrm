@@ -26,6 +26,7 @@ type SettingsRow = {
 
 type PrinterRow = {
   id: number
+  name: string
   purchase_price_centavos: number | string
   useful_life_hours: number | string
   watts: number | string
@@ -65,8 +66,8 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
         .maybeSingle(),
       supabase
         .from("printers")
-        .select("id, purchase_price_centavos, useful_life_hours, watts")
-        .order("id", { ascending: true }),
+        .select("id, name, purchase_price_centavos, useful_life_hours, watts")
+        .order("name", { ascending: true }),
     ])
 
   const readError = settingsError || printersError
@@ -144,6 +145,9 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
                   <caption className="sr-only">Impressoras da loja</caption>
                   <thead>
                     <tr className="text-muted">
+                      <th scope="col" className="h-10 border-b border-line text-start font-normal">
+                        Nome
+                      </th>
                       <th scope="col" className="h-10 border-b border-line text-end font-normal">
                         Preço de compra
                       </th>
@@ -158,6 +162,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
                   <tbody>
                     {machines.map((printer) => (
                       <tr key={printer.id}>
+                        <td className="h-11 border-b border-line text-start text-ink">{printer.name}</td>
                         <td className="h-11 border-b border-line text-end font-mono tabular-nums text-ink">
                           {formatReais(printer.purchase_price_centavos)}
                         </td>

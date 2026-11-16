@@ -89,11 +89,6 @@ function readProductId(data: unknown): number | null {
 }
 
 export const saveProduct = clientAction(async function saveProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {
-  const action = String(formData.get("acao") ?? "")
-  if (action !== "calcular" && action !== "salvar") {
-    return { error: "Não foi possível salvar o produto." }
-  }
-
   const name = String(formData.get("nome") ?? "").trim()
   if (!name || name.length > 120) return { error: "Informe o nome do produto." }
 
@@ -126,12 +121,10 @@ export const saveProduct = clientAction(async function saveProduct(_state: Produ
   }
 
   let baseCents: number | null = null
-  if (action === "salvar") {
-    const rawBase = String(formData.get("preco_base") ?? "").trim()
-    if (rawBase) {
-      baseCents = parseReaisToCents(rawBase)
-      if (baseCents == null) return { error: "Informe o preço base em reais. Exemplo: 29,27." }
-    }
+  const rawBase = String(formData.get("preco_base") ?? "").trim()
+  if (rawBase) {
+    baseCents = parseReaisToCents(rawBase)
+    if (baseCents == null) return { error: "Informe o preço base em reais. Exemplo: 29,27." }
   }
 
   const { supabase, accessToken } = await requireSession()
@@ -144,7 +137,7 @@ export const saveProduct = clientAction(async function saveProduct(_state: Produ
     return { error: "Escolha um filamento cadastrado." }
   }
   const body = {
-    action: action === "calcular" ? "calculate" : "save",
+    action: "save",
     productId,
     name,
     availability,
@@ -153,7 +146,7 @@ export const saveProduct = clientAction(async function saveProduct(_state: Produ
     printerId,
     packaging,
     handlingMinutes,
-    ...(action === "salvar" ? { baseCents } : {}),
+    baseCents,
   }
   const { data, error } = await supabase.functions.invoke("pricing", {
     body,
@@ -166,7 +159,7 @@ export const saveProduct = clientAction(async function saveProduct(_state: Produ
 
   revalidatePath("/produtos")
   revalidatePath(`/produtos/${savedId}`)
-  redirect(`/produtos/${savedId}?ok=${action === "calcular" ? "calculado" : "salvo"}`)
+  redirect(`/produtos/${savedId}?ok=salvo`)
 })
 
 export const recalculateProduct = clientAction(async function recalculateProduct(_state: ProductFormState, formData: FormData): Promise<ProductFormState> {

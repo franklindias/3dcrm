@@ -12,14 +12,14 @@ O preço de uma peça cobre material, energia da impressora, depreciação, emba
 
 A única implementação fica em `supabase/functions/_shared/pricing.ts`, executada pela função `pricing`. O teste abaixo fica vermelho antes de qualquer tela.
 
-O produto guarda a composição de uma unidade. Pode haver várias linhas de filamento, cada uma com tipo, cor e gramas. Também guarda a impressora, os minutos, as embalagens, os minutos de manipulação, a taxa de falha, a taxa de lucro e a carga tributária. Produto novo copia essas três taxas dos parâmetros da loja.
+O produto guarda a composição de uma unidade. Pode haver várias linhas de filamento, cada uma com tipo, cor e gramas. Também guarda os minutos, as embalagens, os minutos de manipulação, a taxa de falha, a taxa de lucro e a carga tributária. Produto novo copia essas três taxas dos parâmetros da loja. A impressora não fica no produto: entra só na simulação do preço e, de novo, quando a linha vai para a impressora.
 
 | Entrada | Onde mora |
 | --- | --- |
 | gramas por tipo e cor | composição do produto |
 | custo por grama | média ponderada das últimas X compras daquele filamento |
 | minutos | composição do produto |
-| watts, preço e vida útil | impressora escolhida |
+| watts, preço e vida útil | impressora escolhida na simulação; a última conta guarda esses números |
 | valor do kWh | parâmetros da loja |
 | embalagens | quantidade × custo unitário atual do insumo |
 | manipulação | minutos × custo-hora da loja |
@@ -44,7 +44,7 @@ A conta não roda quando a vida útil é 0, a taxa de falha é ≥ 1, a carga tr
 
 Não há perda percentual nem custo de estrutura na fórmula. Aluguel, internet e a conta de luz da loja são gastos.
 
-Calcular grava o preço sugerido e preenche o preço base. O preço base pode ser ajustado no produto. Mudança de kWh, máquina, filamento, insumo, mão de obra ou taxa de falha não altera o preço base. Se o preço sugerido de hoje for outro, o produto fica marcado e a marca diz qual custo mudou. A marca aparece na lista, na ficha e ao incluir o produto num orçamento ou pedido. A venda segue.
+A tela recalcula o preço sugerido a cada mudança da composição ou da impressora da simulação. Salvar grava o preço sugerido e preenche o preço base quando ainda não houver um. O preço base pode ser ajustado no produto. Mudança de kWh, filamento, insumo, mão de obra ou taxa de falha não altera o preço base. Se o preço sugerido de hoje for outro, o produto fica marcado e a marca diz qual custo mudou. A marca aparece na lista, na ficha e ao incluir o produto num orçamento ou pedido. A venda segue.
 
 ### Vetor de teste
 

@@ -52,17 +52,20 @@ const composition = {
   availability: z.enum(["for_sale", "made_to_order"]),
   filaments: z.array(filamentLine).min(1).max(12),
   minutes: z.number().int().nonnegative(),
-  printerId: z.number().int().positive(),
   packaging: z.array(packagingLine).max(12),
   handlingMinutes: z.number().int().nonnegative(),
 }
 
+const withPrinter = {
+  ...composition,
+  printerId: z.number().int().positive(),
+}
+
 const requestBody = z.union([
-  z.object({ action: z.literal("preview"), ...composition, name: z.string().trim().max(120) }),
-  z.object({ action: z.literal("calculate"), ...composition }),
+  z.object({ action: z.literal("preview"), ...withPrinter, name: z.string().trim().max(120) }),
   z.object({
     action: z.literal("save"),
-    ...composition,
+    ...withPrinter,
     baseCents: z.number().int().nonnegative().nullable(),
   }),
   z.object({ action: z.literal("recalculate"), productId: z.number().int().positive() }),
@@ -214,9 +217,19 @@ async function packagingCosts(
   })
 }
 
+type PersistedComposition = {
+  productId: number | null
+  name: string
+  availability: "for_sale" | "made_to_order"
+  filaments: { type: string; color: string; grams: number }[]
+  minutes: number
+  packaging: { skuId: number; quantity: number }[]
+  handlingMinutes: number
+}
+
 async function persist(
   supabase: SupabaseClient,
-  command: Extract<Command, { action: "calculate" | "save" }>,
+  command: PersistedComposition,
   quote: { suggestedCents: number; memory: PriceMemory } | null,
   baseCents: number | null,
   rates: ShopRates,
@@ -228,7 +241,6 @@ async function persist(
     p_name: command.name,
     p_availability: command.availability,
     p_print_minutes: command.minutes,
-    p_printer_id: command.printerId,
     p_handling_minutes: command.handlingMinutes,
     p_failure_rate: rates.failureRate,
     p_profit_rate: rates.profitRate,
@@ -252,12 +264,13 @@ async function persist(
   return productId
 }
 
-type Composition = Extract<Command, { action: "calculate" | "save" | "preview" }>
+type QuoteComposition = PersistedComposition & {
+  machine: { watts: number; machineCents: number; usefulLifeHours: number }
+}
 
-async function loadQuote(supabase: SupabaseClient, command: Composition) {
+async function loadQuote(supabase: SupabaseClient, command: QuoteComposition) {
   const shop = await loadShop(supabase)
-  const [printer, rates, packaging, filamentCosts] = await Promise.all([
-    loadPrinter(supabase, command.printerId),
+  const [rates, packaging, filamentCosts] = await Promise.all([
     ratesForQuote(supabase, command.productId, shop.rates),
     packagingCosts(supabase, command.packaging),
     Promise.all(
@@ -272,9 +285,9 @@ async function loadQuote(supabase: SupabaseClient, command: Composition) {
   const quote = quoteUnit({
     filaments: filamentCosts.map((item) => ({ grams: item.line.grams, centsPerKg: item.centsPerKg })),
     minutes: command.minutes,
-    watts: printer.watts,
-    machineCents: printer.machineCents,
-    usefulLifeHours: printer.usefulLifeHours,
+    watts: command.machine.watts,
+    machineCents: command.machine.machineCents,
+    usefulLifeHours: command.machine.usefulLifeHours,
     kwhCents: shop.kwhCents,
     handlingMinutes: command.handlingMinutes,
     laborCentsPerHour: shop.laborCentsPerHour,
@@ -297,9 +310,9 @@ async function loadQuote(supabase: SupabaseClient, command: Composition) {
       }
     }),
     minutes: command.minutes,
-    watts: printer.watts,
-    machineCents: printer.machineCents,
-    usefulLifeHours: printer.usefulLifeHours,
+    watts: command.machine.watts,
+    machineCents: command.machine.machineCents,
+    usefulLifeHours: command.machine.usefulLifeHours,
     kwhCents: shop.kwhCents,
     handlingMinutes: command.handlingMinutes,
     laborCentsPerHour: shop.laborCentsPerHour,
@@ -316,24 +329,33 @@ async function loadQuote(supabase: SupabaseClient, command: Composition) {
   return { quote, inputs, rates }
 }
 
-async function calculate(supabase: SupabaseClient, command: Extract<Command, { action: "calculate" }>): Promise<Response> {
-  const loaded = await loadQuote(supabase, command)
-  if ("error" in loaded) return json({ error: loaded.error }, 400)
-
-  const productId = await persist(supabase, command, loaded.quote, loaded.quote.suggestedCents, loaded.rates, loaded.inputs, false)
-  return json({ productId, suggestedCents: loaded.quote.suggestedCents, baseCents: loaded.quote.suggestedCents })
-}
-
 async function preview(supabase: SupabaseClient, command: Extract<Command, { action: "preview" }>): Promise<Response> {
-  const loaded = await loadQuote(supabase, command)
+  const printer = await loadPrinter(supabase, command.printerId)
+  const loaded = await loadQuote(supabase, { ...command, machine: printer })
   if ("error" in loaded) return json({ error: loaded.error }, 400)
   return json({ suggestedCents: loaded.quote.suggestedCents, memory: loaded.quote.memory })
 }
 
 async function save(supabase: SupabaseClient, command: Extract<Command, { action: "save" }>): Promise<Response> {
-  const shop = await loadShop(supabase)
-  const productId = await persist(supabase, command, null, command.baseCents, shop.rates, null, false)
-  return json({ productId })
+  const printer = await loadPrinter(supabase, command.printerId)
+  const loaded = await loadQuote(supabase, { ...command, machine: printer })
+  if ("error" in loaded) return json({ error: loaded.error }, 400)
+
+  const keepBase = command.baseCents != null
+  const productId = await persist(
+    supabase,
+    command,
+    loaded.quote,
+    keepBase ? command.baseCents : loaded.quote.suggestedCents,
+    loaded.rates,
+    loaded.inputs,
+    keepBase,
+  )
+  return json({
+    productId,
+    suggestedCents: loaded.quote.suggestedCents,
+    baseCents: keepBase ? command.baseCents : loaded.quote.suggestedCents,
+  })
 }
 
 async function recalculate(supabase: SupabaseClient, productId: number): Promise<Response> {
@@ -342,7 +364,7 @@ async function recalculate(supabase: SupabaseClient, productId: number): Promise
     await Promise.all([
       supabase
         .from("products")
-        .select("name, availability, print_minutes, printer_id, handling_minutes, base_cents")
+        .select("name, availability, print_minutes, handling_minutes, base_cents, quote_inputs")
         .eq("id", productId)
         .maybeSingle(),
       supabase.from("product_filaments").select("type, color, grams, position").eq("product_id", productId).order("position"),
@@ -352,8 +374,10 @@ async function recalculate(supabase: SupabaseClient, productId: number): Promise
   if (productError || filamentError || packagingError || !product || !filaments?.length) throw new Error(refused)
   if (product.availability !== "for_sale" && product.availability !== "made_to_order") throw new Error(refused)
 
-  const command: Extract<Command, { action: "calculate" }> = {
-    action: "calculate",
+  const stored = readStored(product.quote_inputs)
+  if (!stored) throw new Error(refused)
+
+  const command: QuoteComposition = {
     productId,
     name: String(product.name),
     availability: product.availability,
@@ -363,12 +387,16 @@ async function recalculate(supabase: SupabaseClient, productId: number): Promise
       grams: asInt(row.grams, refused),
     })),
     minutes: asInt(product.print_minutes, refused),
-    printerId: asInt(product.printer_id, refused),
     packaging: (packaging ?? []).map((row) => ({
       skuId: asInt(row.sku_id, refused),
       quantity: asInt(row.quantity, refused),
     })),
     handlingMinutes: asInt(product.handling_minutes, refused),
+    machine: {
+      watts: stored.watts,
+      machineCents: stored.machineCents,
+      usefulLifeHours: stored.usefulLifeHours,
+    },
   }
 
   const loaded = await loadQuote(supabase, command)
@@ -398,7 +426,6 @@ type LiveCosts = {
   kwhCents: number
   laborCentsPerHour: number
   failureRate: string
-  printer: (id: number) => { watts: number; machineCents: number; usefulLifeHours: number } | null
   filamentCents: (type: string, color: string) => number | null
   skuCents: (skuId: number) => number | null
 }
@@ -540,13 +567,11 @@ function quoteOf(
 function costMark(
   quoteInputs: unknown,
   suggestedCents: number | null,
-  printerId: number | null,
   live: LiveCosts,
 ): string | null {
-  if (suggestedCents == null || printerId == null) return null
+  if (suggestedCents == null) return null
   const stored = readStored(quoteInputs)
-  const printer = live.printer(printerId)
-  if (!stored || !printer) return null
+  if (!stored) return null
 
   const packagingCents = stored.packaging.map((line) => live.skuCents(line.skuId))
   if (packagingCents.some((cents) => cents == null)) return null
@@ -567,9 +592,9 @@ function costMark(
         kwhCents: live.kwhCents,
         laborCentsPerHour: live.laborCentsPerHour,
         failureRate: live.failureRate,
-        watts: printer.watts,
-        machineCents: printer.machineCents,
-        usefulLifeHours: printer.usefulLifeHours,
+        watts: stored.watts,
+        machineCents: stored.machineCents,
+        usefulLifeHours: stored.usefulLifeHours,
         filamentCents: stored.filaments.map((line) => live.filamentCents(line.type, line.color)),
         packagingCents: packagingCents as number[],
       }),
@@ -584,26 +609,16 @@ async function markProducts(supabase: SupabaseClient, productIds: number[]): Pro
   const ids = [...new Set(productIds)]
   if (ids.length === 0) return json({ marks: [] })
 
-  const [productsResult, settingsResult, printersResult, filamentsResult, skusResult] = await Promise.all([
-    supabase.from("products").select("id, suggested_cents, printer_id, quote_inputs").in("id", ids),
+  const [productsResult, settingsResult, filamentsResult, skusResult] = await Promise.all([
+    supabase.from("products").select("id, suggested_cents, quote_inputs").in("id", ids),
     supabase.from("shop_settings").select("kwh_centavos, labor_centavos_per_hour, failure_rate").maybeSingle(),
-    supabase.from("printers").select("id, purchase_price_centavos, useful_life_hours, watts"),
     supabase.from("filaments").select("type, color, average_cents_per_kg"),
     supabase.from("skus").select("id, unit_cost_cents"),
   ])
-  if (productsResult.error || settingsResult.error || printersResult.error || filamentsResult.error || skusResult.error) {
+  if (productsResult.error || settingsResult.error || filamentsResult.error || skusResult.error) {
     throw new Error("Não foi possível ler o custo.")
   }
 
-  const printerMap = new Map<number, { watts: number; machineCents: number; usefulLifeHours: number }>()
-  for (const row of printersResult.data ?? []) {
-    const id = nullableInt(row.id)
-    const watts = nullableInt(row.watts)
-    const machineCents = nullableInt(row.purchase_price_centavos)
-    const usefulLifeHours = nullableInt(row.useful_life_hours)
-    if (id == null || watts == null || machineCents == null || usefulLifeHours == null) continue
-    printerMap.set(id, { watts, machineCents, usefulLifeHours })
-  }
   const filamentMap = new Map<string, number | null>()
   for (const row of filamentsResult.data ?? []) {
     filamentMap.set(filamentKey(String(row.type), String(row.color)), nullableInt(row.average_cents_per_kg))
@@ -620,12 +635,11 @@ async function markProducts(supabase: SupabaseClient, productIds: number[]): Pro
     kwhCents: nullableInt(settings?.kwh_centavos) ?? 0,
     laborCentsPerHour: nullableInt(settings?.labor_centavos_per_hour) ?? 0,
     failureRate: optionalRate(settings?.failure_rate) ?? "0",
-    printer: (id) => printerMap.get(id) ?? null,
     filamentCents: (type, color) => filamentMap.get(filamentKey(type, color)) ?? null,
     skuCents: (skuId) => skuMap.get(skuId) ?? null,
   }
 
-  const byId = new Map<number, { suggested_cents: unknown; printer_id: unknown; quote_inputs: unknown }>()
+  const byId = new Map<number, { suggested_cents: unknown; quote_inputs: unknown }>()
   for (const row of productsResult.data ?? []) {
     const id = nullableInt(row.id)
     if (id == null) continue
@@ -637,9 +651,7 @@ async function markProducts(supabase: SupabaseClient, productIds: number[]): Pro
       const row = byId.get(productId)
       return {
         productId,
-        staleCost: row
-          ? costMark(row.quote_inputs, nullableInt(row.suggested_cents), nullableInt(row.printer_id), live)
-          : null,
+        staleCost: row ? costMark(row.quote_inputs, nullableInt(row.suggested_cents), live) : null,
       }
     }),
   })
@@ -678,7 +690,6 @@ Deno.serve(async (req) => {
   try {
     if (parsed.data.action === "preview") return await preview(supabase, parsed.data)
     if (parsed.data.action === "marks") return await markProducts(supabase, parsed.data.productIds)
-    if (parsed.data.action === "calculate") return await calculate(supabase, parsed.data)
     if (parsed.data.action === "recalculate") return await recalculate(supabase, parsed.data.productId)
     return await save(supabase, parsed.data)
   } catch (error) {
