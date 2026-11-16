@@ -109,3 +109,23 @@ export const archiveProductAction = clientAction(async function archiveProductAc
   revalidatePath("/pedidos")
   redirect(`/produtos/${productId}?ok=arquivado`)
 })
+
+export const deleteProductAction = clientAction(async function deleteProductAction(
+  _state: ShelfFormState,
+  formData: FormData,
+): Promise<ShelfFormState> {
+  const productId = productIdOf(formData)
+  if (productId == null) return { error: "Escolha um produto da loja." }
+
+  const { supabase, accessToken } = await requireSession()
+  const { error } = await supabase.functions.invoke("inventory", {
+    body: { action: "delete_product", productId },
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (error) return { error: await invokeError(error, "Não foi possível apagar o produto.") }
+
+  revalidatePath("/produtos")
+  revalidatePath("/pedidos")
+  revalidatePath("/painel")
+  redirect("/produtos?ok=apagado")
+})

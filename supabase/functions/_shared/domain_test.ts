@@ -10,6 +10,7 @@ import {
   deliverOrder,
   acceptQuote,
   archiveProduct,
+  deleteProduct,
   confirmOrder,
   draftOrder,
   orderFlowColumn,
@@ -1553,6 +1554,21 @@ Deno.test("arquivar só é possível com a prateleira em zero", () => {
   )
   assertEquals(archiveProduct({ availability: "for_sale", quantity: 0 }), { ok: true })
   assertEquals(archiveProduct({ availability: "made_to_order", quantity: 0 }), { ok: true })
+})
+
+Deno.test("apagar exige prateleira em zero e sem histórico", () => {
+  assertEquals(
+    deleteProduct({ quantity: 2, hasHistory: false }),
+    { ok: false, message: "A prateleira precisa estar em zero para apagar." },
+  )
+  assertEquals(
+    deleteProduct({ quantity: 0, hasHistory: true }),
+    {
+      ok: false,
+      message: "Esse produto já entrou em pedido, orçamento ou reposição. Arquive em vez de apagar.",
+    },
+  )
+  assertEquals(deleteProduct({ quantity: 0, hasHistory: false }), { ok: true })
 })
 
 Deno.test("produto arquivado sai da venda nova e o pedido antigo conserva nome e preço", () => {

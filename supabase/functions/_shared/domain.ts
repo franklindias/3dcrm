@@ -764,6 +764,22 @@ export function archiveProduct(input: {
   return { ok: true }
 }
 
+export function deleteProduct(input: {
+  quantity: number
+  hasHistory: boolean
+}): { ok: true } | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity !== 0) {
+    return { ok: false, message: "A prateleira precisa estar em zero para apagar." }
+  }
+  if (input.hasHistory) {
+    return {
+      ok: false,
+      message: "Esse produto já entrou em pedido, orçamento ou reposição. Arquive em vez de apagar.",
+    }
+  }
+  return { ok: true }
+}
+
 export function productsForNewSale<T extends { archived: boolean }>(products: readonly T[]): T[] {
   return products.filter((product) => !product.archived)
 }

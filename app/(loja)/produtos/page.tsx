@@ -92,6 +92,7 @@ export default function Page() {
     ? [{ id: "q", label: state.search, href: productListHref(state, { search: "", page: 1 }) }]
     : []
   const results = usePageBody(() => renderResults(searchParams), [searchParams], <ProductListSkeleton />)
+  const notice = onlyStrings(searchParams).ok === "apagado" ? "Produto apagado" : null
 
   return (
     <article className="enter">
@@ -114,6 +115,11 @@ export default function Page() {
           </Link>
         }
       />
+      {notice ? (
+        <p role="status" className="mb-4 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
+          {notice}
+        </p>
+      ) : null}
       <form
         key={`${state.search}:${state.filter}`}
         action="/produtos"

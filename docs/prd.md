@@ -37,7 +37,7 @@ A composição é de uma unidade e pode ter várias linhas de filamento. Calcula
 
 Arquivo `.stl` ou `.3mf` é opcional, um ou mais, até 50 MB cada. Aparece na ficha, no pedido e na fila. Só a sessão logada baixa. Trocar substitui. Outro formato não entra.
 
-O catálogo tem filtro para sob encomenda. Arquivar exige prateleira em zero. Orçamento e pedido antigos conservam nome, composição e preços.
+O catálogo tem filtro para sob encomenda. Arquivar exige prateleira em zero. Apagar só é possível sem pedido, orçamento ou reposição, e com a prateleira em zero; com histórico, arquive. Orçamento e pedido antigos conservam nome, composição e preços.
 
 ## Cliente
 

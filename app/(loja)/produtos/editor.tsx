@@ -10,6 +10,7 @@ import {
 } from "@/app/(loja)/produtos/query"
 import { ProductForm } from "@/app/(loja)/produtos/product-form"
 import { ProductFiles } from "@/app/(loja)/produtos/product-files"
+import { ProductDeleteForm } from "@/app/(loja)/produtos/product-delete-form"
 import { ShelfAdjustForm, ShelfMinimumForm, ShelfPanel } from "@/app/(loja)/produtos/shelf-panel"
 import { RecalculateForm } from "@/app/(loja)/produtos/recalculate-form"
 import { readProductDraft } from "@/app/(loja)/produtos/read"
@@ -141,6 +142,11 @@ async function renderEditor(
             />
           </div>
         </Card>
+      ) : null}
+      {draft.productId != null ? (
+        <div className={formVisible ? "mt-10" : "mt-8"}>
+          <ProductDeleteForm productId={draft.productId} availability={draft.availability} />
+        </div>
       ) : null}
     </article>
     </InertWhenDrawer>

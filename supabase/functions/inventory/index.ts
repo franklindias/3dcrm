@@ -5,6 +5,7 @@ import {
   adjustShelf,
   adjustSku,
   archiveProduct,
+  deleteProduct,
   purchaseSku,
   recordFilamentPurchase,
   setSkuMinimum,
@@ -31,11 +32,14 @@ const knownErrors = [
   "Produto sob encomenda não tem prateleira.",
   "A prateleira não cobre essa saída.",
   "A prateleira precisa estar em zero para arquivar.",
+  "A prateleira precisa estar em zero para apagar.",
+  "Esse produto já entrou em pedido, orçamento ou reposição. Arquive em vez de apagar.",
   "Esse produto está arquivado.",
   "Escolha um produto da loja.",
   "Confira a quantidade e o motivo.",
   "Não foi possível ajustar a prateleira.",
   "Não foi possível arquivar o produto.",
+  "Não foi possível apagar o produto.",
   "Ajuste a prateleira antes de marcar o mínimo.",
   "Informe o mínimo da prateleira.",
   "Não foi possível marcar o mínimo.",
@@ -93,6 +97,11 @@ const productArchive = z.object({
   productId: z.number().int().positive(),
 })
 
+const productDelete = z.object({
+  action: z.literal("delete_product"),
+  productId: z.number().int().positive(),
+})
+
 const shelfMinimum = z.object({
   action: z.literal("set_shelf_minimum"),
   productId: z.number().int().positive(),
@@ -108,6 +117,7 @@ const requestBody = z.union([
   shelfAdjustment,
   shelfMinimum,
   productArchive,
+  productDelete,
 ])
 
 type DbError = { code?: string; message: string }
@@ -431,6 +441,49 @@ async function archiveShelfProduct(
   return json({ archived: true })
 }
 
+async function deleteShelfProduct(
+  supabase: SupabaseClient,
+  productId: number,
+): Promise<Response> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id")
+    .eq("id", productId)
+    .maybeSingle()
+
+  if (error || !data) return json({ error: "Escolha um produto da loja." }, 400)
+
+  const [{ data: shelf, error: shelfError }, { count: orderCount, error: orderError }, { count: quoteCount, error: quoteError }, { count: replenishmentCount, error: replenishmentError }] =
+    await Promise.all([
+      supabase.from("shelf_stock").select("quantity").eq("product_id", productId).maybeSingle(),
+      supabase.from("order_items").select("id", { count: "exact", head: true }).eq("product_id", productId),
+      supabase.from("quote_items").select("id", { count: "exact", head: true }).eq("product_id", productId),
+      supabase.from("replenishments").select("id", { count: "exact", head: true }).eq("product_id", productId),
+    ])
+
+  if (shelfError || orderError || quoteError || replenishmentError) {
+    return json({ error: "Não foi possível apagar o produto." }, 400)
+  }
+
+  const decision = deleteProduct({
+    quantity: shelf?.quantity == null ? 0 : Number(shelf.quantity),
+    hasHistory: (orderCount ?? 0) > 0 || (quoteCount ?? 0) > 0 || (replenishmentCount ?? 0) > 0,
+  })
+  if (!decision.ok) return json({ error: decision.message }, 400)
+
+  const { data: deleted, error: writeError } = await supabase.rpc("delete_product", { p_product_id: productId })
+  if (writeError) return json({ error: publicMessage(writeError.message, "Não foi possível apagar o produto.") }, 400)
+
+  const paths = Array.isArray((deleted as { storagePaths?: unknown } | null)?.storagePaths)
+    ? ((deleted as { storagePaths: unknown[] }).storagePaths.filter((path): path is string => typeof path === "string" && path.length > 0))
+    : []
+  if (paths.length > 0) {
+    await supabase.storage.from("product-files").remove(paths)
+  }
+
+  return json({ deleted: true })
+}
+
 async function saveMinimum(
   supabase: SupabaseClient,
   command: { skuId: number; minimum: number },
@@ -497,6 +550,7 @@ Deno.serve(async (req) => {
     const action = payload && typeof payload === "object" && "action" in payload ? payload.action : ""
     if (action === "adjust_shelf") return json({ error: "Confira a quantidade e o motivo." }, 400)
     if (action === "archive_product") return json({ error: "Não foi possível arquivar o produto." }, 400)
+    if (action === "delete_product") return json({ error: "Não foi possível apagar o produto." }, 400)
     if (action === "purchase" && payload && typeof payload === "object" && "name" in payload) {
       return json({ ok: false, error: "invalid_body" })
     }
@@ -515,6 +569,7 @@ Deno.serve(async (req) => {
     if (parsed.data.action === "set_shelf_minimum") return await saveShelfMinimum(supabase, parsed.data)
     if (parsed.data.action === "adjust_shelf") return await adjustShelfStock(supabase, parsed.data)
     if (parsed.data.action === "archive_product") return await archiveShelfProduct(supabase, parsed.data.productId)
+    if (parsed.data.action === "delete_product") return await deleteShelfProduct(supabase, parsed.data.productId)
     if ("grams" in parsed.data) return await buyFilament(supabase, parsed.data)
     if ("gramsDelta" in parsed.data) return await changeFilament(supabase, parsed.data)
     if ("name" in parsed.data) return await purchaseSupply(supabase, parsed.data)
