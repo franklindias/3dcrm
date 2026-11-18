@@ -94,20 +94,33 @@ function quoteIdFromForm(formData: FormData): number | null | { error: string } 
 }
 
 function listDestination(formData: FormData, quoteId: number, aviso: string, openQuote: boolean): string {
-  const params = new URLSearchParams()
   const raw = String(formData.get("retorno") ?? "")
-  if (raw === "/orcamentos" || raw.startsWith("/orcamentos?")) {
-    const url = new URL(raw, "http://127.0.0.1")
-    if (url.pathname === "/orcamentos") {
-      url.searchParams.forEach((value, key) => {
-        if (key !== "aviso" && key !== "novo" && key !== "orcamento") params.append(key, value)
-      })
+  let path = "/orcamentos"
+  const params = new URLSearchParams()
+  if (
+    raw === "/orcamentos"
+    || raw.startsWith("/orcamentos?")
+    || raw === "/fluxo"
+    || raw.startsWith("/fluxo?")
+  ) {
+    try {
+      const url = new URL(raw, "http://127.0.0.1")
+      if (url.pathname === "/orcamentos" || url.pathname === "/fluxo") {
+        path = url.pathname
+        url.searchParams.forEach((value, key) => {
+          if (key !== "aviso" && key !== "novo" && key !== "orcamento" && key !== "pedido" && key !== "ok") {
+            params.append(key, value)
+          }
+        })
+      }
+    } catch {
+      path = "/orcamentos"
     }
   }
   if (openQuote) params.set("orcamento", String(quoteId))
   params.set("aviso", aviso)
   const query = params.toString()
-  return query ? `/orcamentos?${query}` : "/orcamentos"
+  return query ? `${path}?${query}` : path
 }
 
 export const saveQuote = clientAction(async function saveQuote(_state: QuoteFormState, formData: FormData): Promise<QuoteFormState> {
@@ -185,6 +198,7 @@ export const saveQuote = clientAction(async function saveQuote(_state: QuoteForm
   revalidatePath("/orcamentos")
   revalidatePath(`/orcamentos/${savedId}`)
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   if (orderId) revalidatePath(`/pedidos/${orderId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
   redirect(listDestination(formData, savedId, acao === "aceitar" ? "aceito" : "salvo", true))
@@ -232,6 +246,7 @@ export const decideStoredQuote = clientAction(async function decideStoredQuote(
   revalidatePath("/orcamentos")
   revalidatePath(`/orcamentos/${savedId}`)
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${orderId}`)
   redirect(listDestination(formData, savedId, "aceito", false))
 })
@@ -253,6 +268,7 @@ async function rejectQuote(formData: FormData, openQuote = true): Promise<QuoteF
   const savedCustomerId = readId(data, "customerId")
   revalidatePath("/orcamentos")
   revalidatePath(`/orcamentos/${savedId}`)
+  revalidatePath("/fluxo")
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
   redirect(listDestination(formData, savedId, "recusado", openQuote))
 }

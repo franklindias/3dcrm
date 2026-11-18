@@ -1,8 +1,19 @@
 import Link from "next/link"
+import { HandlingReadyForm } from "@/app/(loja)/fluxo/handling-ready-form"
+import {
+  flowDrawerSearch,
+  flowHref,
+  flowOrderHref,
+  parseFlow,
+  type FlowParams,
+} from "@/app/(loja)/fluxo/query"
 import { readFlow, type FlowOrder, type FlowPiece, type FlowQuote } from "@/app/(loja)/fluxo/read"
+import { QuoteRecordDrawer } from "@/app/(loja)/orcamentos/quote-record-drawer"
+import { OrderRecordDrawer } from "@/app/(loja)/pedidos/order-record-drawer"
 import { Card } from "@/components/card"
+import { InertWhenDrawer } from "@/components/drawer-lock"
 import { formatCents } from "@/lib/money"
-import { usePageBody } from "@/lib/page"
+import { onlyStrings, usePageBody, useRouteSearch } from "@/lib/page"
 import { sections } from "@/lib/sections"
 import { printUrgency, urgencyRankOf, type PrintUrgency } from "@/app/(loja)/producao/priority"
 import { orderFlowColumn, type FlowColumn } from "@/supabase/functions/_shared/domain"
@@ -16,17 +27,35 @@ const columns: { id: FlowColumn; label: string; empty: string }[] = [
   {
     id: "handling",
     label: "Manipulação",
-    empty: "A peça sai da impressora e fica pronta. Não há etapa de manipulação gravada.",
+    empty: "Nenhum pedido em manipulação.",
   },
   { id: "ready", label: "Pronto", empty: "Nenhum pedido pronto para entregar." },
   { id: "delivered", label: "Entregue", empty: "Nenhum pedido entregue." },
 ]
 
+const orderNotices: Record<string, string> = {
+  salvo: "Pedido salvo",
+  confirmado: "Pedido confirmado",
+  falha: "Não foi possível confirmar o pedido. Tente de novo.",
+  lancado: "Pagamento lançado",
+  atendida: "Produto atendido pelo estoque",
+  pronto: "Pedido pronto",
+  enviada: "Produtos enviados para a fila",
+  entregue: "Pedido entregue",
+  cancelada: "Produto cancelado",
+}
+
+const quoteNotices: Record<string, string> = {
+  salvo: "Orçamento salvo",
+  aceito: "Orçamento aceito",
+  recusado: "Orçamento recusado",
+}
+
 type PaymentMark = "paid" | "partial" | "unpaid"
 
 type FlowCard = {
   id: number
-  column: Exclude<FlowColumn, "handling">
+  column: FlowColumn
   kind: "quote" | "order"
   customerName: string
   pieces: string
@@ -69,7 +98,7 @@ function quoteCard(quote: FlowQuote): FlowCard {
     payment: null,
     promisedOn: null,
     urgency: "open",
-    href: `/orcamentos/${quote.id}`,
+    href: flowHref({ quoteId: String(quote.id) }),
   }
 }
 
@@ -89,7 +118,7 @@ function orderCard(order: FlowOrder): FlowCard | null {
     payment: paymentOf(order.totalCents, order.paidCents),
     promisedOn: order.promisedOn,
     urgency: order.status === "delivered" ? "clear" : printUrgency(order.promisedOn),
-    href: `/pedidos/${order.id}`,
+    href: flowOrderHref(String(order.id)),
   }
 }
 
@@ -200,33 +229,36 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
                     card.column !== "delivered" && (card.urgency === "late" || card.urgency === "risk")
                   return (
                     <li key={`${card.column}-${card.id}`}>
-                      <Link
-                        href={card.href}
-                        aria-label={`${label}, ${card.customerName}`}
-                        className="job-ticket block px-3 py-3"
+                      <div
+                        className="job-ticket px-3 py-3"
                         data-urgency={showUrgency ? card.urgency : undefined}
                       >
-                        <span className="flex items-start justify-between gap-3">
-                          <span className="min-w-0 flex-1">
-                            <span
-                              className="block truncate text-sm font-medium leading-5 text-ink"
-                              title={card.customerName}
-                            >
-                              {card.customerName}
+                        <Link href={card.href} scroll={false} aria-label={`${label}, ${card.customerName}`} className="block">
+                          <span className="flex items-start justify-between gap-3">
+                            <span className="min-w-0 flex-1">
+                              <span
+                                className="block truncate text-sm font-medium leading-5 text-ink"
+                                title={card.customerName}
+                              >
+                                {card.customerName}
+                              </span>
+                              <DeliveryDate card={card} />
                             </span>
-                            <DeliveryDate card={card} />
-                          </span>
-                          <span className="flex shrink-0 flex-col items-end">
-                            <span className="font-mono text-[13px] leading-5 text-ink">
-                              {formatCents(card.totalCents)}
+                            <span className="flex shrink-0 flex-col items-end">
+                              <span className="font-mono text-[13px] leading-5 text-ink">
+                                {formatCents(card.totalCents)}
+                              </span>
+                              {card.payment ? <PaymentLabel payment={card.payment} /> : null}
                             </span>
-                            {card.payment ? <PaymentLabel payment={card.payment} /> : null}
                           </span>
-                        </span>
-                        <span className="mt-2 block truncate text-[13px] leading-5 text-ink" title={card.pieces}>
-                          {card.pieces}
-                        </span>
-                      </Link>
+                          <span className="mt-2 block truncate text-[13px] leading-5 text-ink" title={card.pieces}>
+                            {card.pieces}
+                          </span>
+                        </Link>
+                        {card.column === "handling" && card.kind === "order" ? (
+                          <HandlingReadyForm orderId={card.id} />
+                        ) : null}
+                      </div>
                     </li>
                   )
                 })}
@@ -240,12 +272,60 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
 }
 
 export default function Page() {
-  const body = usePageBody(() => renderBoard(), [], <BoardSkeleton />)
+  const searchParams = useRouteSearch()
+  const state = parseFlow(onlyStrings(searchParams) as FlowParams)
+  const closeHref = flowHref()
+  const drawerOpen = state.orderId != null || state.quoteId != null
+  const boardNotice =
+    state.readyNotice
+      ? "Pedido pronto"
+      : state.notice && !drawerOpen
+        ? (orderNotices[state.notice] ?? quoteNotices[state.notice] ?? null)
+        : null
+  const body = usePageBody(
+    () => renderBoard(),
+    [],
+    <BoardSkeleton />,
+    [...flowDrawerSearch],
+  )
   return (
-    <article className="enter flex min-h-0 flex-1 flex-col">
-      <h1 className="mb-3 shrink-0 text-xl font-medium text-ink">{section.label}</h1>
-      {body}
-    </article>
+    <>
+      <article className="enter flex min-h-0 flex-1 flex-col">
+        <InertWhenDrawer className="flex min-h-0 flex-1 flex-col">
+          <h1 className="mb-3 shrink-0 text-xl font-medium text-ink">{section.label}</h1>
+          {boardNotice ? (
+            <p role="status" className="mb-3 shrink-0 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
+              {boardNotice}
+            </p>
+          ) : null}
+          {body}
+        </InertWhenDrawer>
+      </article>
+      {state.orderId ? (
+        <OrderRecordDrawer
+          orderId={state.orderId}
+          closeHref={closeHref}
+          panelHref={(patch) =>
+            flowOrderHref(state.orderId!, {
+              part: patch?.part ?? state.part,
+              paying: patch?.paying,
+              notice: patch?.notice,
+            })
+          }
+          part={state.part}
+          paying={state.paying}
+          noticeId={state.notice}
+        />
+      ) : null}
+      {state.quoteId ? (
+        <QuoteRecordDrawer
+          quoteId={state.quoteId}
+          closeHref={closeHref}
+          noticeId={state.notice}
+          orderHref={(orderId) => flowOrderHref(String(orderId))}
+        />
+      ) : null}
+    </>
   )
 }
 

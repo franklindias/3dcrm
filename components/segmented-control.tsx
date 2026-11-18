@@ -29,6 +29,7 @@ export function SegmentedControl({
           <Link
             key={option.id}
             href={option.href}
+            scroll={false}
             aria-current={active ? "true" : undefined}
             className={[
               "inline-flex min-h-9 items-center rounded-[8px] px-3 text-sm",

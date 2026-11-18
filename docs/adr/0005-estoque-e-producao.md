@@ -28,11 +28,11 @@ Uma linha de pedido só sai da prateleira se o saldo cobre a quantidade inteira.
 
 ### Produção
 
-O estado fica na linha: aguardando, produzindo, pronto, ou atendida pelo estoque. Dá para enviar linhas de pedidos diferentes. A linha inteira tem um estado só. Confirmar o pedido não cria fila.
+O estado fica na linha: aguardando, produzindo, manipulação, pronto, ou atendida pelo estoque. Dá para enviar linhas de pedidos diferentes. A linha inteira tem um estado só. Confirmar o pedido não cria fila.
 
 Ao passar para produzindo, registra-se a impressora. O preço cobrado não muda. A produção não anota o tempo real.
 
-Pronto baixa filamento e embalagem. Falha baixa só o filamento, guarda a tentativa na linha e devolve a linha para aguardando. Concluir ou falhar duas vezes não baixa de novo.
+Concluir a impressão baixa filamento e embalagem e deixa a linha em manipulação. No fluxo, "Marcar pronto" passa a linha para pronto. Falha baixa só o filamento, guarda a tentativa na linha e devolve a linha para aguardando. Concluir ou falhar duas vezes não baixa de novo.
 
 ### Arquivo
 

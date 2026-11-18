@@ -9,7 +9,7 @@ const methods = [
   { value: "card", label: "Cartão" },
 ] as const
 
-export function PaymentForm({ orderId }: { orderId: number }) {
+export function PaymentForm({ orderId, returnTo }: { orderId: number; returnTo?: string }) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(launchPayment, null)
   const alertRef = useRef<HTMLParagraphElement>(null)
   const nameId = useId()
@@ -21,6 +21,7 @@ export function PaymentForm({ orderId }: { orderId: number }) {
   return (
     <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="order_id" value={orderId} />
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       <p id={`${nameId}-ajuda`} className="text-sm text-muted">
         A entrada é um pagamento menor que o total. Valor negativo é devolução.
       </p>

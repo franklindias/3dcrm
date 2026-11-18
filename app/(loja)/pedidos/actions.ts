@@ -41,6 +41,35 @@ async function invokeError(error: unknown, fallback = "Não foi possível salvar
   return fallback
 }
 
+function orderReturnPath(
+  raw: FormDataEntryValue | null,
+  orderId: number,
+  notice: string,
+  extras: Record<string, string> = {},
+): string | null {
+  const value = String(raw ?? "").trim()
+  if (!value.startsWith("/") || value.startsWith("//")) return null
+  let url: URL
+  try {
+    url = new URL(value, "http://local")
+  } catch {
+    return null
+  }
+  const allowed =
+    url.pathname === "/fluxo"
+    || url.pathname === "/pedidos"
+    || /^\/pedidos\/[1-9]\d*$/.test(url.pathname)
+  if (!allowed) return null
+  if (url.pathname === "/fluxo" || url.pathname === "/pedidos") {
+    url.searchParams.set("pedido", String(orderId))
+  }
+  url.searchParams.delete("pagar")
+  url.searchParams.set("aviso", notice)
+  for (const [key, next] of Object.entries(extras)) url.searchParams.set(key, next)
+  const query = url.searchParams.toString()
+  return query ? `${url.pathname}?${query}` : url.pathname
+}
+
 function birthdayFromForm(formData: FormData): BirthdayDraft | null {
   const dayRaw = String(formData.get("birthday_day") ?? "").trim()
   const monthRaw = String(formData.get("birthday_month") ?? "").trim()
@@ -179,17 +208,25 @@ export const saveOrder = clientAction(async function saveOrder(_state: OrderForm
     })
     if (confirmed.error) {
       revalidatePath("/pedidos")
+      revalidatePath("/fluxo")
       revalidatePath(`/pedidos/${savedId}`)
       if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
-      redirect(backToList ? `/pedidos?pedido=${savedId}&aviso=falha` : `/pedidos/${savedId}?erro=confirmar`)
+      const failed =
+        orderReturnPath(formData.get("return_to"), savedId, "falha")
+        ?? (backToList ? `/pedidos?pedido=${savedId}&aviso=falha` : `/pedidos/${savedId}?erro=confirmar`)
+      redirect(failed)
     }
   }
 
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${savedId}`)
   if (savedCustomerId) revalidatePath(`/clientes/${savedCustomerId}`)
   const notice = acao === "confirmar" ? "confirmado" : "salvo"
-  redirect(backToList ? `/pedidos?pedido=${savedId}&aviso=${notice}` : `/pedidos/${savedId}?aviso=${notice}`)
+  redirect(
+    orderReturnPath(formData.get("return_to"), savedId, notice)
+      ?? (backToList ? `/pedidos?pedido=${savedId}&aviso=${notice}` : `/pedidos/${savedId}?aviso=${notice}`),
+  )
 })
 
 export const launchPayment = clientAction(async function launchPayment(_state: OrderFormState, formData: FormData): Promise<OrderFormState> {
@@ -215,8 +252,12 @@ export const launchPayment = clientAction(async function launchPayment(_state: O
   if (error) return { error: await invokeError(error, "Não foi possível lançar o pagamento.") }
 
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${orderId}`)
-  redirect(`/pedidos/${orderId}?aviso=lancado`)
+  redirect(
+    orderReturnPath(formData.get("return_to"), orderId, "lancado")
+      ?? `/pedidos/${orderId}?aviso=lancado`,
+  )
 })
 
 export const takeFromShelf = clientAction(async function takeFromShelf(formData: FormData): Promise<void> {
@@ -233,14 +274,22 @@ export const takeFromShelf = clientAction(async function takeFromShelf(formData:
   })
   if (error) {
     const message = await invokeError(error)
-    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+    redirect(
+      orderReturnPath(formData.get("return_to"), orderId, "falha", { erro: message })
+        ?? `/pedidos/${orderId}?erro=${encodeURIComponent(message)}`,
+    )
   }
 
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${orderId}`)
   revalidatePath("/produtos")
   const ready = data && typeof data === "object" && "status" in data && data.status === "ready"
-  redirect(`/pedidos/${orderId}?aviso=${ready ? "pronto" : "atendida"}`)
+  const notice = ready ? "pronto" : "atendida"
+  redirect(
+    orderReturnPath(formData.get("return_to"), orderId, notice)
+      ?? `/pedidos/${orderId}?aviso=${notice}`,
+  )
 })
 
 export const deliverOrder = clientAction(async function deliverOrder(formData: FormData): Promise<void> {
@@ -254,12 +303,19 @@ export const deliverOrder = clientAction(async function deliverOrder(formData: F
   })
   if (error) {
     const message = await invokeError(error, "Não foi possível entregar o pedido.")
-    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+    redirect(
+      orderReturnPath(formData.get("return_to"), orderId, "falha", { erro: message })
+        ?? `/pedidos/${orderId}?erro=${encodeURIComponent(message)}`,
+    )
   }
 
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${orderId}`)
-  redirect(`/pedidos/${orderId}?aviso=entregue`)
+  redirect(
+    orderReturnPath(formData.get("return_to"), orderId, "entregue")
+      ?? `/pedidos/${orderId}?aviso=entregue`,
+  )
 })
 
 export const cancelOrderLine = clientAction(async function cancelOrderLine(formData: FormData): Promise<void> {
@@ -276,12 +332,19 @@ export const cancelOrderLine = clientAction(async function cancelOrderLine(formD
   })
   if (error) {
     const message = await invokeError(error, "Não foi possível cancelar a linha.")
-    redirect(`/pedidos/${orderId}?erro=${encodeURIComponent(message)}`)
+    redirect(
+      orderReturnPath(formData.get("return_to"), orderId, "falha", { erro: message })
+        ?? `/pedidos/${orderId}?erro=${encodeURIComponent(message)}`,
+    )
   }
 
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath(`/pedidos/${orderId}`)
   revalidatePath("/producao")
   revalidatePath("/produtos")
-  redirect(`/pedidos/${orderId}?aviso=cancelada`)
+  redirect(
+    orderReturnPath(formData.get("return_to"), orderId, "cancelada")
+      ?? `/pedidos/${orderId}?aviso=cancelada`,
+  )
 })

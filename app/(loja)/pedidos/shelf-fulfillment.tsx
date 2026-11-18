@@ -11,11 +11,20 @@ type ShelfLine = {
   canceled: boolean
 }
 
-export function ShelfTakeButton({ orderId, lineId }: { orderId: number; lineId: number }) {
+export function ShelfTakeButton({
+  orderId,
+  lineId,
+  returnTo,
+}: {
+  orderId: number
+  lineId: number
+  returnTo?: string
+}) {
   return (
     <form action={takeFromShelf}>
       <input type="hidden" name="order_id" value={orderId} />
       <input type="hidden" name="line_id" value={lineId} />
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       <button
         type="submit"
         className="inline-flex h-11 items-center justify-center rounded-[6px] border border-line bg-surface px-4 text-sm text-ink"

@@ -17,7 +17,7 @@ Os nomes estão em [GLOSSARY.md](../GLOSSARY.md). A fórmula está no [ADR 0003]
 
 ## Um dia na loja
 
-Você abre o painel e vê o que entrou, o que falta receber, a fila e quem faz aniversário. O cliente pede um suporte de câmera. Se a peça já está no catálogo, o orçamento sai do preço base. Se for a primeira vez, ela vira produto, com composição, preço e o `.3mf`. O cliente responde, o orçamento vira pedido e o pix entra. Você envia a linha para produção, baixa o arquivo e imprime. Ao marcar pronto, saem os gramas de PLA branco e a embalagem. Se já havia peça na prateleira, a linha é atendida pelo estoque e não entra na fila.
+Você abre o painel e vê o que entrou, o que falta receber, a fila e quem faz aniversário. O cliente pede um suporte de câmera. Se a peça já está no catálogo, o orçamento sai do preço base. Se for a primeira vez, ela vira produto, com composição, preço e o `.3mf`. O cliente responde, o orçamento vira pedido e o pix entra. Você envia a linha para produção, baixa o arquivo e imprime. Ao concluir a impressão, saem os gramas de PLA branco e a embalagem, e o pedido vai para manipulação. No fluxo, marcar pronto leva o pedido para a coluna Pronto. Se já havia peça na prateleira, a linha é atendida pelo estoque e não entra na fila.
 
 ## O que existe
 
@@ -71,7 +71,7 @@ Enviar para produção sem nenhum pagamento deixa alerta no pedido, na fila e no
 
 ## Produção
 
-Você escolhe linhas de um ou de vários pedidos e envia. Cada linha fica aguardando, produzindo e pronto. A quantidade inteira tem um estado só. Ao produzir, você indica a impressora. O preço não muda. O tempo real não é anotado.
+Você escolhe linhas de um ou de vários pedidos e envia. Cada linha fica aguardando, produzindo, em manipulação e pronto. A quantidade inteira tem um estado só. Ao produzir, você indica a impressora. Concluir a impressão baixa o material e manda para manipulação; no fluxo, marcar pronto fecha essa etapa. O preço não muda. O tempo real não é anotado.
 
 Pronto baixa filamento e embalagem. Falha pede os gramas, já sugeridos pela composição vezes a quantidade, baixa só o filamento, guarda a tentativa na linha e devolve a linha para aguardando. A baixa acontece uma vez.
 

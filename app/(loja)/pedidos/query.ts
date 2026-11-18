@@ -1,3 +1,4 @@
+import type { OrderDetailPart } from "@/app/(loja)/pedidos/detail-query"
 import type { OrderListItem } from "@/app/(loja)/pedidos/read"
 
 export type OrderStatusFilter = "draft" | "confirmed" | "ready" | "delivered" | "canceled"
@@ -9,6 +10,8 @@ export type OrderListParams = {
   estado?: string
   novo?: string
   pedido?: string
+  parte?: string
+  pagar?: string
   q?: string
   pagina?: string
   periodo?: string
@@ -21,6 +24,8 @@ export type OrderListState = {
   notice?: string
   creating: boolean
   editing: string | null
+  part: OrderDetailPart
+  paying: boolean
   search: string
   page: number
   period: OrderPeriod
@@ -49,14 +54,24 @@ function pageNumber(raw: string | undefined): number {
   return Number.isSafeInteger(page) ? page : 1
 }
 
+const detailParts: Record<string, OrderDetailPart> = {
+  itens: "itens",
+  pagamento: "pagamento",
+  producao: "producao",
+  arquivos: "arquivos",
+}
+
 export function parseOrderList(params: OrderListParams): OrderListState {
   const period: OrderPeriod = params.periodo === "7" || params.periodo === "mes" ? params.periodo : "todos"
   const column = sortColumns[params.ordem ?? ""] ?? "numero"
+  const editing = params.pedido && /^[1-9]\d*$/.test(params.pedido) ? params.pedido : null
   return {
     status: statusFilters[params.estado ?? ""] ?? null,
     notice: params.aviso,
     creating: params.novo === "1",
-    editing: params.pedido && /^[1-9]\d*$/.test(params.pedido) ? params.pedido : null,
+    editing,
+    part: editing ? (detailParts[params.parte ?? ""] ?? "itens") : "itens",
+    paying: Boolean(editing && params.pagar === "1"),
     search: params.q?.trim() ?? "",
     page: pageNumber(params.pagina),
     period,
@@ -78,7 +93,11 @@ export function orderListHref(current: OrderListState, patch: Partial<OrderListS
   if (next.sort.direction === "asc") params.set("direcao", "asc")
   if (next.page > 1) params.set("pagina", String(next.page))
   if (next.creating) params.set("novo", "1")
-  else if (next.editing) params.set("pedido", next.editing)
+  else if (next.editing) {
+    params.set("pedido", next.editing)
+    if (next.part !== "itens") params.set("parte", next.part)
+    if (next.paying) params.set("pagar", "1")
+  }
   if (next.notice) params.set("aviso", next.notice)
   const query = params.toString()
   return query ? `/pedidos?${query}` : "/pedidos"

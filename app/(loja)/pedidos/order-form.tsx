@@ -51,6 +51,7 @@ type OrderFormProps = {
   showConfirmButton?: boolean
   pageBar?: boolean
   formId?: string
+  returnTo?: string
 }
 
 function FormSection({
@@ -229,6 +230,7 @@ export function OrderForm({
   showConfirmButton = true,
   pageBar = false,
   formId = "pedido-form",
+  returnTo,
 }: OrderFormProps) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(saveOrder, null)
   const [mode, setMode] = useState<"existing" | "new">("existing")
@@ -377,7 +379,8 @@ export function OrderForm({
       className={embedded ? "flex flex-col" : "flex max-w-[40rem] flex-col"}
     >
       {orderId != null ? <input type="hidden" name="order_id" value={orderId} /> : null}
-      {dockActions ? <input type="hidden" name="voltar" value="lista" /> : null}
+      {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
+      {dockActions && !returnTo ? <input type="hidden" name="voltar" value="lista" /> : null}
       <FormSection title="Cliente" titleId={`${nameId}-cliente-titulo`} ruled={false}>
         {customer ? (
           <>

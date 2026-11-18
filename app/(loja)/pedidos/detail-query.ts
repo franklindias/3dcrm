@@ -43,10 +43,18 @@ export function orderDetailHref(
   return query ? `/pedidos/${orderId}?${query}` : `/pedidos/${orderId}`
 }
 
+export type OrderPanelHref = (
+  patch?: Partial<{ part: OrderDetailPart; paying: boolean; notice?: string }>,
+) => string
+
+export function orderPanelSegments(href: OrderPanelHref) {
+  return [
+    { id: "itens", label: "Pedido", href: href({ part: "itens" }) },
+    { id: "pagamento", label: "Pagamento", href: href({ part: "pagamento" }) },
+    { id: "producao", label: "Produção", href: href({ part: "producao" }) },
+    { id: "arquivos", label: "Arquivos", href: href({ part: "arquivos" }) },
+  ] as const
+}
+
 export const orderDetailSegments = (orderId: number) =>
-  ([
-    { id: "itens", label: "Itens", href: orderDetailHref(orderId, { part: "itens" }) },
-    { id: "pagamento", label: "Pagamento", href: orderDetailHref(orderId, { part: "pagamento" }) },
-    { id: "producao", label: "Produção", href: orderDetailHref(orderId, { part: "producao" }) },
-    { id: "arquivos", label: "Arquivos", href: orderDetailHref(orderId, { part: "arquivos" }) },
-  ] as const)
+  orderPanelSegments((patch) => orderDetailHref(orderId, patch))

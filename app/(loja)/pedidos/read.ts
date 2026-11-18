@@ -29,7 +29,7 @@ export type OrderItemView = {
   takenFromShelf: boolean
   availability: "for_sale" | "made_to_order"
   shelfQuantity: number
-  productionStatus: "waiting" | "printing" | "ready" | null
+  productionStatus: "waiting" | "printing" | "handling" | "ready" | null
   canceled: boolean
 }
 

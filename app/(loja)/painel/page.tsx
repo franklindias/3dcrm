@@ -27,12 +27,14 @@ const metricCards = [
 const queueTone = {
   waiting: "waiting",
   printing: "printing",
+  handling: "waiting",
   ready: "ready",
-} as const satisfies Record<"waiting" | "printing" | "ready", StatusChipTone>
+} as const satisfies Record<"waiting" | "printing" | "handling" | "ready", StatusChipTone>
 
 const queueLabel = {
   waiting: "Aguardando",
   printing: "Produzindo",
+  handling: "Manipulação",
   ready: "Pronto",
 } as const
 

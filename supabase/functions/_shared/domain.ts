@@ -1360,7 +1360,7 @@ function productFileExtension(name: string): string {
   return base.slice(dot + 1).toLocaleLowerCase("pt-BR")
 }
 
-export type ProductionStatus = "waiting" | "printing" | "ready"
+export type ProductionStatus = "waiting" | "printing" | "handling" | "ready"
 
 export type FilamentGrams = {
   type: string
@@ -1419,6 +1419,7 @@ const ALREADY_QUEUED = "Essa linha já está na fila."
 const ALREADY_ON_SHELF = "Essa linha saiu da prateleira."
 const NEED_WAITING = "A linha precisa estar aguardando."
 const NEED_PRINTING = "A linha precisa estar produzindo."
+const NEED_HANDLING = "A linha precisa estar em manipulação."
 const CHOOSE_PRINTER = "Escolha a impressora."
 const GRAMS_REQUIRED = "Informe os gramas."
 const PACKAGING_SHORT = "A embalagem não cobre a quantidade."
@@ -1435,18 +1436,26 @@ export type FlowColumn = "quote" | "waiting_print" | "printing" | "handling" | "
 export function orderFlowColumn(order: {
   status: "draft" | "confirmed" | "ready" | "delivered" | "canceled"
   lines: readonly { canceled: boolean; takenFromShelf: boolean; productionStatus: ProductionStatus | null }[]
-}): Exclude<FlowColumn, "quote" | "handling"> | null {
+}): Exclude<FlowColumn, "quote"> | null {
   if (order.status === "draft" || order.status === "canceled") return null
   if (order.status === "delivered") return "delivered"
   if (order.status === "ready") return "ready"
   const active = order.lines.filter((line) => !line.canceled)
+  if (active.length === 0) return "waiting_print"
   if (
     orderReady(active.map((line) => ({ status: line.productionStatus, takenFromShelf: line.takenFromShelf })))
   ) {
     return "ready"
   }
   const open = active.filter((line) => !line.takenFromShelf && line.productionStatus !== "ready")
-  if (open.length > 0 && open.every((line) => line.productionStatus === "printing")) return "printing"
+  if (open.every((line) => line.productionStatus === "printing")) return "printing"
+  if (open.every((line) => line.productionStatus === "handling")) return "handling"
+  if (
+    open.some((line) => line.productionStatus === "printing")
+    && open.every((line) => line.productionStatus === "printing" || line.productionStatus === "handling")
+  ) {
+    return "printing"
+  }
   return "waiting_print"
 }
 
@@ -1589,7 +1598,7 @@ export function completeProduction(input: {
   stock: readonly ProductionStock[]
   skus: readonly ProductionSku[]
 }): ProductionClose {
-  if (input.line.stockPosted || input.line.status === "ready") {
+  if (input.line.stockPosted || input.line.status === "handling" || input.line.status === "ready") {
     return {
       ok: true,
       line: copyLine(input.line),
@@ -1610,12 +1619,20 @@ export function completeProduction(input: {
   const taken = takeGrams(input.stock, grams)
   return {
     ok: true,
-    line: { ...copyLine(input.line), status: "ready", stockPosted: true },
+    line: { ...copyLine(input.line), status: "handling", stockPosted: true },
     stock: taken.stock,
     skus: packaged.skus,
     warnings: taken.warnings,
     deducted: true,
   }
+}
+
+export function finishHandling(
+  line: ProductionLine,
+): { ok: true; line: ProductionLine } | { ok: false; message: string } {
+  if (line.status === "ready") return { ok: true, line: copyLine(line) }
+  if (line.status !== "handling") return { ok: false, message: NEED_HANDLING }
+  return { ok: true, line: { ...copyLine(line), status: "ready" } }
 }
 
 export function failProduction(input: {
@@ -2273,7 +2290,10 @@ export function cancelOrderLine(input: {
   if (!line) return { ok: false, message: "Essa linha não está no pedido." }
   if (line.canceled) return { ok: false, message: "Essa linha já foi cancelada." }
 
-  if (line.availability === "for_sale" && (line.takenFromShelf || line.productionStatus === "ready")) {
+  if (
+    line.availability === "for_sale"
+    && (line.takenFromShelf || line.productionStatus === "ready" || line.productionStatus === "handling")
+  ) {
     const shelf = stock.shelves.find((item) => item.productId === line.productId)
     if (shelf) shelf.quantity += line.quantity
     else stock.shelves.push({ productId: line.productId, quantity: line.quantity })

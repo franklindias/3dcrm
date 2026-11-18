@@ -73,7 +73,8 @@ const readError = "Não foi possível abrir a fila. Atualize a página."
 const statusRank: Record<ProductionStatus, number> = {
   waiting: 0,
   printing: 1,
-  ready: 2,
+  handling: 2,
+  ready: 3,
 }
 
 function asInt(value: number | string | null | undefined): number | null {

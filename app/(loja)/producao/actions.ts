@@ -44,14 +44,31 @@ function parseUseGrams(raw: string): number | null {
 }
 
 function returnPath(raw: string): string {
-  if (raw === "/producao") return raw
-  if (/^\/pedidos\/[1-9]\d*$/.test(raw)) return raw
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "/producao"
+  let url: URL
+  try {
+    url = new URL(raw, "http://local")
+  } catch {
+    return "/producao"
+  }
+  if (url.pathname === "/producao") return `${url.pathname}${url.search}`
+  if (url.pathname === "/fluxo") return `${url.pathname}${url.search}`
+  if (url.pathname === "/pedidos") return `${url.pathname}${url.search}`
+  if (/^\/pedidos\/[1-9]\d*$/.test(url.pathname)) return `${url.pathname}${url.search}`
   return "/producao"
+}
+
+function withAviso(path: string, notice: string): string {
+  const url = new URL(path, "http://local")
+  url.searchParams.set("aviso", notice)
+  const query = url.searchParams.toString()
+  return query ? `${url.pathname}?${query}` : url.pathname
 }
 
 function refreshShop(orderIds: number[]) {
   revalidatePath("/producao")
   revalidatePath("/pedidos")
+  revalidatePath("/fluxo")
   revalidatePath("/estoque/filamento")
   revalidatePath("/estoque/insumo")
   for (const orderId of orderIds) revalidatePath(`/pedidos/${orderId}`)
@@ -103,8 +120,7 @@ export const sendLinesToQueue = clientAction(async function sendLinesToQueue(
     })
     : []
   refreshShop(orderIds)
-  const next = returnPath(String(formData.get("return_to") ?? ""))
-  redirect(`${next}?aviso=enviada`)
+  redirect(withAviso(returnPath(String(formData.get("return_to") ?? "")), "enviada"))
 })
 
 export const dispatchLines = clientAction(async function dispatchLines(

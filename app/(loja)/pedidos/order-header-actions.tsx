@@ -18,6 +18,7 @@ export function OrderHeaderActions({
   showDeliver = true,
   showCancel = true,
   menuUp = false,
+  returnTo,
 }: {
   orderId: number
   status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
@@ -29,6 +30,7 @@ export function OrderHeaderActions({
   showDeliver?: boolean
   showCancel?: boolean
   menuUp?: boolean
+  returnTo?: string
 }) {
   if (status === "canceled" || status === "delivered") return null
   const confirm = showConfirm && confirmable
@@ -54,6 +56,7 @@ export function OrderHeaderActions({
       {deliver ? (
         <form action={deliverOrder}>
           <input type="hidden" name="order_id" value={orderId} />
+          {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
           <button type="submit" className="btn-primary inline-flex h-11 items-center justify-center px-4 text-sm">
             Marcar entregue
           </button>
@@ -80,6 +83,7 @@ export function OrderHeaderActions({
                 >
                   <input type="hidden" name="order_id" value={orderId} />
                   <input type="hidden" name="line_id" value={line.id} />
+                  {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
                   <button
                     type="submit"
                     className="flex h-11 w-full items-center px-3 text-left text-[13px] text-failure"

@@ -7,6 +7,7 @@ import {
   enqueueReplenishment,
   failProduction,
   failReplenishment,
+  finishHandling,
   startProduction,
   startReplenishment,
   suggestFilamentGrams,
@@ -16,6 +17,7 @@ import {
   type ProductionLine,
   type ProductionSku,
   type ProductionStock,
+  type ProductionStatus,
   type Replenishment,
   type ShelfAvailability,
 } from "../_shared/domain.ts"
@@ -29,6 +31,7 @@ const knownErrors = [
   "Essa linha saiu da prateleira.",
   "A linha precisa estar aguardando.",
   "A linha precisa estar produzindo.",
+  "A linha precisa estar em manipulação.",
   "Escolha a impressora.",
   "Informe os gramas.",
   "A embalagem não cobre a quantidade.",
@@ -86,6 +89,10 @@ const requestBody = z.union([
     replenishmentId: z.number().int().positive(),
     grams: z.array(gramsSchema).max(20),
   }),
+  z.object({
+    action: z.literal("finishHandling"),
+    orderId: z.number().int().positive(),
+  }),
 ])
 
 type LineRow = {
@@ -96,7 +103,7 @@ type LineRow = {
   unit_price_cents: number | string
   sent_to_queue: boolean
   taken_from_shelf: boolean
-  production_status: "waiting" | "printing" | "ready" | null
+  production_status: ProductionStatus | null
   printer_id: number | string | null
   stock_posted: boolean
   orders: { status: string } | { status: string }[] | null
@@ -119,7 +126,7 @@ type ReplenishmentRow = {
   id: number | string
   product_id: number | string
   quantity: number | string
-  production_status: "waiting" | "printing" | "ready"
+  production_status: Exclude<ProductionStatus, "handling">
   printer_id: number | string | null
   stock_posted: boolean
   shelf_posted: boolean
@@ -300,6 +307,40 @@ async function start(supabase: SupabaseClient, lineId: number, printerId: number
     status: saved?.status ?? "printing",
     unitPriceCents: saved?.unitPriceCents ?? decision.line.unitPriceCents,
     orderId: asInt(row.order_id, "Não foi possível produzir."),
+  })
+}
+
+async function finishOrderHandling(supabase: SupabaseClient, orderId: number): Promise<Response> {
+  const { data, error } = await supabase
+    .from("order_items")
+    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id, stock_posted, orders(status)")
+    .eq("order_id", orderId)
+    .eq("canceled", false)
+  if (error || !data) throw new Error("Não foi possível produzir.")
+
+  const rows = data as LineRow[]
+  if (rows.length === 0) throw new Error("Não foi possível produzir.")
+
+  const handling = rows.filter((row) => row.production_status === "handling")
+  if (handling.length === 0) {
+    return json({ orderId, updated: 0, status: orderStatus(rows[0].orders) || "confirmed" })
+  }
+
+  for (const row of handling) {
+    const decision = finishHandling(toLine(row))
+    if (!decision.ok) throw new Error(decision.message)
+  }
+
+  const { data: saved, error: writeError } = await supabase.rpc("finish_order_handling", {
+    p_order_id: orderId,
+  })
+  if (writeError) throw new Error(writeError.message)
+
+  const result = saved as { orderId?: number; updated?: number; status?: string } | null
+  return json({
+    orderId: result?.orderId ?? orderId,
+    updated: result?.updated ?? handling.length,
+    status: result?.status ?? "ready",
   })
 }
 
@@ -579,6 +620,9 @@ Deno.serve(async (req) => {
     if (parsed.data.action === "completeReplenishment" || parsed.data.action === "failReplenishment") {
       const outcome = parsed.data.action === "completeReplenishment" ? "complete" : "fail"
       return await closeReplenishment(supabase, parsed.data.replenishmentId, parsed.data.grams, outcome)
+    }
+    if (parsed.data.action === "finishHandling") {
+      return await finishOrderHandling(supabase, parsed.data.orderId)
     }
     return await closeLine(supabase, parsed.data.lineId, parsed.data.grams, parsed.data.action)
   } catch (error) {

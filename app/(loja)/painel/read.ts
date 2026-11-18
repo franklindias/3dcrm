@@ -127,7 +127,7 @@ export type PanelQueueItem = {
   href: string
   title: string
   quantity: number
-  status: "waiting" | "printing" | "ready"
+  status: "waiting" | "printing" | "handling" | "ready"
 }
 
 export type PanelBirthdayItem = {

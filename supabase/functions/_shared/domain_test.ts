@@ -2184,7 +2184,7 @@ Deno.test("o pedido entra numa etapa do fluxo", () => {
   const line = {
     canceled: false,
     takenFromShelf: false,
-    productionStatus: null as "waiting" | "printing" | "ready" | null,
+    productionStatus: null as "waiting" | "printing" | "handling" | "ready" | null,
   }
   assertEquals(orderFlowColumn({ status: "draft", lines: [line] }), null)
   assertEquals(orderFlowColumn({ status: "canceled", lines: [line] }), null)
@@ -2208,6 +2208,20 @@ Deno.test("o pedido entra numa etapa do fluxo", () => {
   )
   assertEquals(
     orderFlowColumn({ status: "confirmed", lines: [{ ...line, productionStatus: "printing" }] }),
+    "printing",
+  )
+  assertEquals(
+    orderFlowColumn({ status: "confirmed", lines: [{ ...line, productionStatus: "handling" }] }),
+    "handling",
+  )
+  assertEquals(
+    orderFlowColumn({
+      status: "confirmed",
+      lines: [
+        { ...line, productionStatus: "printing" },
+        { ...line, productionStatus: "handling" },
+      ],
+    }),
     "printing",
   )
   assertEquals(

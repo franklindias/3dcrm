@@ -23,12 +23,14 @@ import type { ShelfProduct } from "@/app/(loja)/producao/read"
 const statusLabel = {
   waiting: "Aguardando",
   printing: "Produzindo",
+  handling: "Manipulação",
   ready: "Pronto",
 } as const
 
 const statusTone = {
   waiting: "waiting",
   printing: "printing",
+  handling: "waiting",
   ready: "ready",
 } as const
 
@@ -370,7 +372,7 @@ export function ProductionBoard({
   const selectable = tab === "fila"
   const toPrint = useMemo(() => workToPrint(pending, lines, selectable), [pending, lines, selectable])
   const printing = lines.filter((line) => line.status === "printing")
-  const ready = lines.filter((line) => line.status === "ready")
+  const ready = lines.filter((line) => line.status === "ready" || line.status === "handling")
   const [selected, setSelected] = useState<Record<string, boolean>>({})
   const [state, action, pendingSubmit] = useActionState<ProductionFormState, FormData>(dispatchLines, null)
 

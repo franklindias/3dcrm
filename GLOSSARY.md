@@ -100,7 +100,7 @@ Sinônimos fora do glossário: OS, venda solta, deal.
 
 ## Linha
 
-Um produto dentro do pedido, com quantidade e preço cobrado. A quantidade inteira tem um estado só: aguardando, produzindo, pronto, ou atendida pelo estoque.
+Um produto dentro do pedido, com quantidade e preço cobrado. A quantidade inteira tem um estado só: aguardando, produzindo, manipulação, pronto, ou atendida pelo estoque.
 
 No código: `OrderItem`.
 

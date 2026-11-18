@@ -46,6 +46,7 @@ const paymentLabel: Record<PaymentView["method"], string> = {
 const productionLabel = {
   waiting: "Aguardando",
   printing: "Produzindo",
+  handling: "Manipulação",
   ready: "Pronto",
 } as const
 

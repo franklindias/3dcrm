@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import Link from "next/link"
-import { formatConfirmedAt, formatPromisedOn, readOrder, readOrders, type OrderListItem } from "@/app/(loja)/pedidos/read"
+import { formatConfirmedAt, formatPromisedOn, readOrders, type OrderListItem } from "@/app/(loja)/pedidos/read"
 import {
   activeOrderSegment,
   filterOrders,
@@ -13,6 +13,7 @@ import {
   type OrderSortColumn,
 } from "@/app/(loja)/pedidos/query"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
+import { OrderRecordDrawer } from "@/app/(loja)/pedidos/order-record-drawer"
 import { OrderStatusChip } from "@/app/(loja)/pedidos/order-status"
 import { Card } from "@/components/card"
 import { Drawer } from "@/components/drawer"
@@ -20,9 +21,8 @@ import { InertWhenDrawer } from "@/components/drawer-lock"
 import { ListPagination } from "@/components/list-pagination"
 import { PageHeader } from "@/components/page-header"
 import { SegmentedControl } from "@/components/segmented-control"
-import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { LIST_PAGE_SIZE, listPage } from "@/lib/list"
-import { centsToReaisInput, discountToInput, formatCents } from "@/lib/money"
+import { formatCents } from "@/lib/money"
 import { usePageBody, useRouteSearch, type RouteSearch } from "@/lib/page"
 import { sections } from "@/lib/sections"
 
@@ -32,13 +32,13 @@ const notices: Record<string, string> = {
   salvo: "Pedido salvo",
   confirmado: "Pedido confirmado",
   falha: "Não foi possível confirmar o pedido. Tente de novo.",
+  lancado: "Pagamento lançado",
+  atendida: "Produto atendido pelo estoque",
+  pronto: "Pedido pronto",
+  enviada: "Produtos enviados para a fila",
+  entregue: "Pedido entregue",
+  cancelada: "Produto cancelado",
 }
-
-const productionLabel = {
-  waiting: "Aguardando",
-  printing: "Produzindo",
-  ready: "Pronto",
-} as const
 
 const statusQuery: Record<NonNullable<OrderListState["status"]>, string> = {
   draft: "rascunho",
@@ -79,12 +79,15 @@ function narrowOrders(orders: OrderListItem[], state: OrderListState): OrderList
   })
 }
 
-const drawerSearch = ["novo", "pedido"]
+const drawerSearch = ["novo", "pedido", "parte", "pagar", "aviso"]
 
 function withoutDrawer(search: RouteSearch): RouteSearch {
   const next = { ...search }
   delete next.novo
   delete next.pedido
+  delete next.parte
+  delete next.pagar
+  delete next.aviso
   return next
 }
 
@@ -135,8 +138,22 @@ export default function Page() {
   const searchParams = useRouteSearch()
   const listSearch = useMemo(() => withoutDrawer(searchParams), [searchParams])
   const state = parseOrderList(searchParams as OrderListParams)
-  const closeHref = orderListHref({ ...state, creating: false, editing: null, notice: undefined })
-  const view = { ...state, notice: undefined, creating: false, editing: null }
+  const closeHref = orderListHref({
+    ...state,
+    creating: false,
+    editing: null,
+    part: "itens",
+    paying: false,
+    notice: undefined,
+  })
+  const view = {
+    ...state,
+    notice: undefined,
+    creating: false,
+    editing: null,
+    part: "itens" as const,
+    paying: false,
+  }
   const notice = state.notice ? notices[state.notice] : undefined
   const drawerOpen = state.creating || state.editing != null
   const newHref = orderListHref(view, { creating: true })
@@ -268,91 +285,23 @@ export default function Page() {
           />
         </Drawer>
       ) : state.editing ? (
-        <OrderRecordDrawer orderId={state.editing} closeHref={closeHref} noticeId={state.notice} notice={notice} />
+        <OrderRecordDrawer
+          orderId={state.editing}
+          closeHref={closeHref}
+          panelHref={(patch) =>
+            orderListHref(view, {
+              editing: state.editing,
+              part: patch?.part ?? state.part,
+              paying: patch?.paying ?? false,
+              notice: patch?.notice,
+            })
+          }
+          part={state.part}
+          paying={state.paying}
+          noticeId={state.notice}
+        />
       ) : null}
     </>
-  )
-}
-
-function DrawerFormSkeleton() {
-  return (
-    <div aria-busy="true" className="flex flex-col gap-4">
-      <p className="sr-only" role="status">
-        Carregando…
-      </p>
-      <div className="skeleton h-11 w-full" />
-      <div className="skeleton h-11 w-40" />
-      <div className="skeleton h-28 w-full" />
-    </div>
-  )
-}
-
-function OrderRecordDrawer({
-  orderId,
-  closeHref,
-  noticeId,
-  notice,
-}: {
-  orderId: string
-  closeHref: string
-  noticeId?: string
-  notice?: string
-}) {
-  const body = usePageBody(() => renderOrderForm(orderId), [orderId], <DrawerFormSkeleton />)
-  return (
-    <Drawer title={`Pedido ${orderId}`} closeHref={closeHref} wide>
-      {notice ? <ListNotice id={noticeId ?? ""} text={notice} /> : null}
-      {body}
-    </Drawer>
-  )
-}
-
-async function renderOrderForm(orderId: string) {
-  const read = await readOrder(orderId)
-  if (read.error || !read.order) {
-    return (
-      <p role="alert" className="text-sm text-failure">
-        {read.error ?? "Não foi possível abrir o pedido. Atualize a página."}
-      </p>
-    )
-  }
-  const order = read.order
-  const files = await readProductFileLinks(order.lines.map((line) => line.productId))
-  if (files.error) {
-    return <p role="alert" className="text-sm text-failure">{files.error}</p>
-  }
-  return (
-    <OrderForm
-      key={`${order.id}:${order.status}:${order.totalCents}:${order.promisedOn ?? ""}`}
-      orderId={order.id}
-      customers={[]}
-      products={[]}
-      customer={{ id: order.customerId, name: order.customerName }}
-      lines={order.lines.map((line) => ({
-        key: `linha-${line.id}`,
-        id: line.id,
-        productId: String(line.productId),
-        quantity: String(line.quantity),
-        price: centsToReaisInput(line.unitPriceCents),
-        locked: line.sentToQueue || line.takenFromShelf || line.canceled,
-        fromShelf: line.takenFromShelf,
-        productName: line.productName,
-        statusLabel: line.canceled
-          ? "Cancelada"
-          : line.productionStatus
-            ? productionLabel[line.productionStatus]
-            : undefined,
-      }))}
-      filesByProduct={files.links}
-      discountKind={order.discountKind}
-      discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
-      promisedOn={order.promisedOn ?? ""}
-      confirmable={order.status === "draft"}
-      receivedCents={order.receivedCents}
-      sealed={order.status === "delivered" || order.status === "canceled"}
-      embedded
-      dockActions
-    />
   )
 }
 

@@ -2,6 +2,7 @@ import { assertEquals } from "jsr:@std/assert@1"
 
 import {
   completeProduction,
+  finishHandling,
   completeReplenishment,
   confirmOrder,
   draftOrder,
@@ -114,7 +115,7 @@ Deno.test("concluir baixa os gramas ajustados e a embalagem uma vez só", () => 
   if (!done.ok) throw new Error(done.message)
 
   assertEquals(done.deducted, true)
-  assertEquals(done.line.status, "ready")
+  assertEquals(done.line.status, "handling")
   assertEquals(done.line.unitPriceCents, 4200)
   assertEquals(done.line.quantity, 2)
   assertEquals(done.stock, [{ type: "PLA", color: "branco", grams: 120 }])
@@ -132,7 +133,12 @@ Deno.test("concluir baixa os gramas ajustados e a embalagem uma vez só", () => 
   assertEquals(again.deducted, false)
   assertEquals(again.stock, [{ type: "PLA", color: "branco", grams: 120 }])
   assertEquals(again.skus, [{ id: "saco", quantity: 8 }])
-  assertEquals(again.line.status, "ready")
+  assertEquals(again.line.status, "handling")
+
+  const finished = finishHandling(done.line)
+  if (!finished.ok) throw new Error(finished.message)
+  assertEquals(finished.line.status, "ready")
+  assertEquals(finishHandling(finished.line).ok, true)
 })
 
 Deno.test("falhar baixa só o filamento, guarda a tentativa e volta para aguardando", () => {
@@ -456,5 +462,8 @@ Deno.test("o pedido fica pronto quando cada linha está pronta ou saiu da pratel
   ]), false)
   assertEquals(orderReady([
     { status: "printing", takenFromShelf: false },
+  ]), false)
+  assertEquals(orderReady([
+    { status: "handling", takenFromShelf: false },
   ]), false)
 })
