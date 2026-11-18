@@ -102,7 +102,12 @@ export function Drawer({
           </Link>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-        <div ref={setFooterElement} className="shrink-0 border-t border-line bg-surface px-4 py-3 empty:hidden">{footer}</div>
+        <div
+          ref={setFooterElement}
+          className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-line bg-surface px-4 py-3 empty:hidden"
+        >
+          {footer}
+        </div>
       </div>
       </DrawerFooterContext>
     </div>

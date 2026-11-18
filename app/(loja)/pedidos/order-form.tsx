@@ -52,27 +52,53 @@ type OrderFormProps = {
   pageBar?: boolean
   formId?: string
   returnTo?: string
+  hideCustomerSummary?: boolean
 }
 
 function FormSection({
   title,
   titleId,
+  hint,
   ruled = true,
   children,
 }: {
   title: string
   titleId: string
+  hint?: string
   ruled?: boolean
   children: ReactNode
 }) {
   return (
-    <fieldset className={ruled ? "mt-6 flex flex-col gap-4 border-t border-line pt-6" : "flex flex-col gap-4"}>
-      <legend id={titleId} className="text-base text-ink">
+    <fieldset className={ruled ? "flex flex-col gap-4 border-t border-line pt-6" : "flex flex-col gap-4"}>
+      <legend id={titleId} className="float-none mb-1 w-full p-0 text-base font-medium text-ink">
         {title}
       </legend>
+      {hint ? <p className="-mt-3 text-sm text-muted">{hint}</p> : null}
       {children}
     </fieldset>
   )
+}
+
+function FieldStack({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col gap-1.5">{children}</div>
+}
+
+function FieldLabel({
+  htmlFor,
+  children,
+}: {
+  htmlFor?: string
+  children: ReactNode
+}) {
+  const className = "text-[13px] text-muted"
+  if (htmlFor) {
+    return (
+      <label htmlFor={htmlFor} className={className}>
+        {children}
+      </label>
+    )
+  }
+  return <span className={className}>{children}</span>
 }
 
 function AsyncPicker({
@@ -130,11 +156,11 @@ function AsyncPicker({
 
   if (selected) {
     return (
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-ink">{selected}</p>
+      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-line px-3 py-2.5">
+        <p className="min-w-0 truncate text-sm text-ink">{selected}</p>
         <button
           type="button"
-          className="text-sm text-ink underline decoration-line underline-offset-4"
+          className="shrink-0 text-[13px] text-ink underline decoration-line underline-offset-4"
           onClick={() => {
             setText("")
             onClear()
@@ -147,10 +173,8 @@ function AsyncPicker({
   }
 
   return (
-    <div className="relative flex flex-col gap-2">
-      <label htmlFor={id} className="text-sm text-ink">
-        {label}
-      </label>
+    <div className="relative flex flex-col gap-1.5">
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <input
         id={id}
         type="search"
@@ -231,6 +255,7 @@ export function OrderForm({
   pageBar = false,
   formId = "pedido-form",
   returnTo,
+  hideCustomerSummary = false,
 }: OrderFormProps) {
   const [state, action, pending] = useActionState<OrderFormState, FormData>(saveOrder, null)
   const [mode, setMode] = useState<"existing" | "new">("existing")
@@ -362,7 +387,7 @@ export function OrderForm({
   ) : null
   const actions = (
     <>
-      {formError}
+      {formError ? (footerSlot ? <div className="w-full">{formError}</div> : formError) : null}
       {saveButton || confirmButton ? (
         <div className={footerSlot ? "flex flex-wrap gap-3" : "flex flex-wrap gap-3 border-t border-line pt-6"}>
           {saveButton}
@@ -376,295 +401,313 @@ export function OrderForm({
     <form
       id={formId}
       action={action}
-      className={embedded ? "flex flex-col" : "flex max-w-[40rem] flex-col"}
+      className={embedded ? "flex flex-col gap-6" : "flex max-w-[40rem] flex-col gap-6"}
     >
       {orderId != null ? <input type="hidden" name="order_id" value={orderId} /> : null}
       {returnTo ? <input type="hidden" name="return_to" value={returnTo} /> : null}
       {dockActions && !returnTo ? <input type="hidden" name="voltar" value="lista" /> : null}
-      <FormSection title="Cliente" titleId={`${nameId}-cliente-titulo`} ruled={false}>
-        {customer ? (
-          <>
-            <input type="hidden" name="customer_mode" value="existing" />
-            <input type="hidden" name="customer_id" value={customer.id} />
-            <p className="text-sm text-ink">{customer.name}</p>
-          </>
-        ) : (
-          <>
-            <div className="flex flex-col gap-2">
-              <label className="flex items-center gap-2 text-sm text-ink">
-                <input
-                  type="radio"
-                  name="customer_mode"
-                  value="existing"
-                  checked={mode === "existing"}
-                  onChange={() => setMode("existing")}
-                />
-                Cliente já cadastrado
-              </label>
-              <label className="flex items-center gap-2 text-sm text-ink">
-                <input
-                  type="radio"
-                  name="customer_mode"
-                  value="new"
-                  checked={mode === "new"}
-                  onChange={() => setMode("new")}
-                />
-                Cadastrar agora
-              </label>
-            </div>
-            {mode === "existing" ? (
-              <>
-                <input type="hidden" name="customer_id" value={customerId} />
-                <AsyncPicker
-                  id={`${nameId}-cliente`}
-                  label="Cliente já cadastrado"
-                  placeholder="Nome ou telefone"
-                  empty="Nenhum cliente com esse nome ou telefone."
-                  query={searchCustomersQuery}
-                  selected={customerLabel}
-                  onPick={(id, label) => {
-                    setCustomerId(id)
-                    setCustomerLabel(label)
-                  }}
-                  onClear={() => {
-                    setCustomerId("")
-                    setCustomerLabel(null)
-                  }}
-                />
-              </>
-            ) : (
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-2">
-                  <label htmlFor={`${nameId}-nome`} className="text-sm text-ink">
-                    Nome
-                  </label>
-                  <input
-                    id={`${nameId}-nome`}
-                    name="name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    autoComplete="name"
-                    className="field"
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <label htmlFor={`${nameId}-telefone`} className="text-sm text-ink">
-                    Telefone
-                  </label>
-                  <input
-                    id={`${nameId}-telefone`}
-                    name="phone"
-                    type="tel"
-                    inputMode="tel"
-                    value={phone}
-                    onChange={(event) => setPhone(event.target.value)}
-                    autoComplete="tel"
-                    spellCheck={false}
-                    className="field"
-                  />
-                </div>
-                <fieldset className="flex flex-col gap-2">
-                  <legend className="text-sm text-ink">Aniversário</legend>
-                  <p id={`${nameId}-aniversario`} className="text-sm text-muted">
-                    Opcional. Só o dia e o mês, sem o ano.
-                  </p>
-                  <div className="grid gap-4 min-[720px]:grid-cols-2">
-                    <div className="flex flex-col gap-2">
-                      <label htmlFor={`${nameId}-dia`} className="text-sm text-ink">
-                        Dia
-                      </label>
-                      <input
-                        id={`${nameId}-dia`}
-                        name="birthday_day"
-                        inputMode="numeric"
-                        value={day}
-                        onChange={(event) => setDay(event.target.value)}
-                        aria-describedby={`${nameId}-aniversario`}
-                        className="field"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <label htmlFor={`${nameId}-mes`} className="text-sm text-ink">
-                        Mês
-                      </label>
-                      <select
-                        id={`${nameId}-mes`}
-                        name="birthday_month"
-                        value={month}
-                        onChange={(event) => setMonth(event.target.value)}
-                        aria-describedby={`${nameId}-aniversario`}
-                        className="field"
-                      >
-                        <option value="">Sem mês</option>
-                        {MONTHS.map((label, index) => (
-                          <option key={label} value={index + 1}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </fieldset>
-              </div>
-            )}
-          </>
-        )}
-      </FormSection>
 
-      <fieldset className="mt-6 flex flex-col gap-2 border-t border-line pt-6">
-        <legend className="text-base text-ink">Entrega</legend>
-        <label htmlFor={`${nameId}-entrega`} className="text-sm text-ink">
-          Data prevista
-        </label>
-        <input
-          id={`${nameId}-entrega`}
-          name="promised_on"
-          type="date"
-          value={promisedOn}
-          onChange={(event) => setPromisedOn(event.target.value)}
-          readOnly={sealed}
-          className="field"
-        />
-        <p className="text-sm text-muted">Opcional. O dia em que a peça deve sair.</p>
-      </fieldset>
-
-      <FormSection title="Produtos do pedido" titleId={`${nameId}-linhas-titulo`}>
-        {lines.map((line, index) => {
-          const product = catalog.find((item) => String(item.id) === line.productId)
-          const lineFiles = files[line.productId] ?? []
-          return (
-            <div key={line.key} className="flex flex-col gap-3 border-t border-line pt-4">
-              <div className="flex items-center justify-between gap-4">
-                <p className="text-sm text-ink">{line.productName || `Produto ${index + 1}`}</p>
-                {line.locked || sealed ? null : (
-                  <button
-                    type="button"
-                    className="text-sm text-ink underline decoration-line underline-offset-4"
-                    onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}
-                  >
-                    Remover produto
-                  </button>
-                )}
-              </div>
-              {line.locked ? (
-                <>
-                  <input type="hidden" name="line_id" value={line.id ?? ""} />
-                  <input type="hidden" name="line_product" value={line.productId} />
-                  <input type="hidden" name="line_quantity" value={line.quantity} />
-                  <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                  <p className="font-mono text-sm tabular-nums text-ink">{line.quantity} un.</p>
-                  {line.fromShelf ? (
-                    <p className="text-sm text-[#346538]">Atendida pelo estoque</p>
-                  ) : null}
-                  {line.statusLabel ? <p className="text-sm text-ink">{line.statusLabel}</p> : null}
-                </>
-              ) : (
-                <>
-                  <input type="hidden" name="line_id" value={line.id ?? ""} />
-                  <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                  <input type="hidden" name="line_product" value={line.productId} />
-                  {sealed ? (
-                    <p className="text-sm text-ink">{line.productName}</p>
-                  ) : (
-                    <AsyncPicker
-                      id={`${nameId}-produto-${line.key}`}
-                      label="Produto"
-                      placeholder="Nome do produto"
-                      empty="Nenhum produto com esse nome."
-                      query={searchProductsQuery}
-                      selected={line.productName || null}
-                      onPick={(id) => chooseProduct(line.key, id)}
-                      onClear={() => updateLine(line.key, { productId: "", productName: "", price: "" })}
+      {customer ? (
+        <>
+          <input type="hidden" name="customer_mode" value="existing" />
+          <input type="hidden" name="customer_id" value={customer.id} />
+          {hideCustomerSummary ? null : (
+            <FormSection title="Cliente" titleId={`${nameId}-cliente-titulo`} ruled={false}>
+              <p className="text-sm text-ink">{customer.name}</p>
+            </FormSection>
+          )}
+        </>
+      ) : (
+        <FormSection title="Cliente" titleId={`${nameId}-cliente-titulo`} ruled={false}>
+          <div className="flex flex-col gap-2" role="radiogroup" aria-label="Tipo de cliente">
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input
+                type="radio"
+                name="customer_mode"
+                value="existing"
+                checked={mode === "existing"}
+                onChange={() => setMode("existing")}
+              />
+              Cliente já cadastrado
+            </label>
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input
+                type="radio"
+                name="customer_mode"
+                value="new"
+                checked={mode === "new"}
+                onChange={() => setMode("new")}
+              />
+              Cadastrar agora
+            </label>
+          </div>
+          {mode === "existing" ? (
+            <>
+              <input type="hidden" name="customer_id" value={customerId} />
+              <AsyncPicker
+                id={`${nameId}-cliente`}
+                label="Buscar cliente"
+                placeholder="Nome ou telefone"
+                empty="Nenhum cliente com esse nome ou telefone."
+                query={searchCustomersQuery}
+                selected={customerLabel}
+                onPick={(id, label) => {
+                  setCustomerId(id)
+                  setCustomerLabel(label)
+                }}
+                onClear={() => {
+                  setCustomerId("")
+                  setCustomerLabel(null)
+                }}
+              />
+            </>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <FieldStack>
+                <FieldLabel htmlFor={`${nameId}-nome`}>Nome</FieldLabel>
+                <input
+                  id={`${nameId}-nome`}
+                  name="name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  autoComplete="name"
+                  className="field"
+                />
+              </FieldStack>
+              <FieldStack>
+                <FieldLabel htmlFor={`${nameId}-telefone`}>Telefone</FieldLabel>
+                <input
+                  id={`${nameId}-telefone`}
+                  name="phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  autoComplete="tel"
+                  spellCheck={false}
+                  className="field"
+                />
+              </FieldStack>
+              <fieldset className="flex flex-col gap-3">
+                <legend className="float-none w-full p-0 text-[13px] text-muted">Aniversário</legend>
+                <p id={`${nameId}-aniversario`} className="text-sm text-muted">
+                  Opcional. Só o dia e o mês, sem o ano.
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <FieldStack>
+                    <FieldLabel htmlFor={`${nameId}-dia`}>Dia</FieldLabel>
+                    <input
+                      id={`${nameId}-dia`}
+                      name="birthday_day"
+                      inputMode="numeric"
+                      value={day}
+                      onChange={(event) => setDay(event.target.value)}
+                      aria-describedby={`${nameId}-aniversario`}
+                      className="field"
                     />
-                  )}
-                  {product?.staleCost ? (
-                    <p className="text-sm text-attention">
-                      <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
-                    </p>
-                  ) : null}
-                  <div className="grid gap-4 min-[720px]:grid-cols-2">
-                    <div className="flex flex-col gap-2">
-                      <label htmlFor={`${nameId}-quantidade-${line.key}`} className="text-sm text-ink">
-                        Quantidade
-                      </label>
-                      <input
-                        id={`${nameId}-quantidade-${line.key}`}
-                        name="line_quantity"
-                        inputMode="numeric"
-                        value={line.quantity}
-                        onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                        readOnly={sealed}
-                        className="field"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <label htmlFor={`${nameId}-preco-${line.key}`} className="text-sm text-ink">
-                        Preço da unidade
-                      </label>
-                      <input
-                        id={`${nameId}-preco-${line.key}`}
-                        name="line_price"
-                        inputMode="decimal"
-                        value={line.price}
-                        onChange={(event) => updateLine(line.key, { price: event.target.value })}
-                        readOnly={sealed}
-                        className="field font-mono"
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-              {line.locked ? (
-                <div className="flex flex-col gap-2">
-                  <label htmlFor={`${nameId}-preco-${line.key}`} className="text-sm text-ink">
-                    Preço da unidade
-                  </label>
-                  <input
-                    id={`${nameId}-preco-${line.key}`}
-                    name="line_price"
-                    inputMode="decimal"
-                    value={line.price}
-                    onChange={(event) => updateLine(line.key, { price: event.target.value })}
-                    readOnly={sealed}
-                    className="field font-mono"
-                  />
+                  </FieldStack>
+                  <FieldStack>
+                    <FieldLabel htmlFor={`${nameId}-mes`}>Mês</FieldLabel>
+                    <select
+                      id={`${nameId}-mes`}
+                      name="birthday_month"
+                      value={month}
+                      onChange={(event) => setMonth(event.target.value)}
+                      aria-describedby={`${nameId}-aniversario`}
+                      className="field"
+                    >
+                      <option value="">Sem mês</option>
+                      {MONTHS.map((monthLabel, index) => (
+                        <option key={monthLabel} value={index + 1}>
+                          {monthLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </FieldStack>
                 </div>
-              ) : null}
-              {lineFiles.length > 0 ? <DownloadFiles files={lineFiles} /> : null}
+              </fieldset>
             </div>
-          )
-        })}
+          )}
+        </FormSection>
+      )}
+
+      <FormSection
+        title="Entrega"
+        titleId={`${nameId}-entrega-titulo`}
+        hint="Opcional. O dia em que a peça deve sair."
+        ruled={!hideCustomerSummary || !customer}
+      >
+        <FieldStack>
+          <FieldLabel htmlFor={`${nameId}-entrega`}>Data prevista</FieldLabel>
+          <input
+            id={`${nameId}-entrega`}
+            name="promised_on"
+            type="date"
+            value={promisedOn}
+            onChange={(event) => setPromisedOn(event.target.value)}
+            readOnly={sealed}
+            className="field max-w-[16rem]"
+          />
+        </FieldStack>
+      </FormSection>
+
+      <FormSection title="Produtos" titleId={`${nameId}-linhas-titulo`}>
+        <ul className="flex flex-col">
+          {lines.map((line, index) => {
+            const product = catalog.find((item) => String(item.id) === line.productId)
+            const lineFiles = files[line.productId] ?? []
+            return (
+              <li
+                key={line.key}
+                className="flex flex-col gap-3 border-t border-line py-4 first:border-t-0 first:pt-0"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex flex-col gap-1">
+                    <p className="text-sm font-medium text-ink">
+                      {line.productName || `Produto ${index + 1}`}
+                    </p>
+                    {line.statusLabel || line.fromShelf ? (
+                      <p className="text-[13px] text-muted">
+                        {line.fromShelf ? "Atendida pelo estoque" : null}
+                        {line.fromShelf && line.statusLabel ? " · " : null}
+                        {line.statusLabel}
+                      </p>
+                    ) : null}
+                  </div>
+                  {line.locked || sealed ? null : (
+                    <button
+                      type="button"
+                      className="shrink-0 text-[13px] text-ink underline decoration-line underline-offset-4"
+                      onClick={() => setLines((current) => current.filter((item) => item.key !== line.key))}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+                {line.locked ? (
+                  <>
+                    <input type="hidden" name="line_id" value={line.id ?? ""} />
+                    <input type="hidden" name="line_product" value={line.productId} />
+                    <input type="hidden" name="line_quantity" value={line.quantity} />
+                    <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="flex flex-col gap-1">
+                        <FieldLabel>Quantidade</FieldLabel>
+                        <p className="font-mono text-sm tabular-nums text-ink">{line.quantity} un.</p>
+                      </div>
+                      <FieldStack>
+                        <FieldLabel htmlFor={`${nameId}-preco-${line.key}`}>Preço da unidade</FieldLabel>
+                        <input
+                          id={`${nameId}-preco-${line.key}`}
+                          name="line_price"
+                          inputMode="decimal"
+                          value={line.price}
+                          onChange={(event) => updateLine(line.key, { price: event.target.value })}
+                          readOnly={sealed}
+                          className="field font-mono"
+                        />
+                      </FieldStack>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <input type="hidden" name="line_id" value={line.id ?? ""} />
+                    <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
+                    <input type="hidden" name="line_product" value={line.productId} />
+                    {sealed ? null : (
+                      <AsyncPicker
+                        id={`${nameId}-produto-${line.key}`}
+                        label="Produto"
+                        placeholder="Nome do produto"
+                        empty="Nenhum produto com esse nome."
+                        query={searchProductsQuery}
+                        selected={line.productName || null}
+                        onPick={(id) => chooseProduct(line.key, id)}
+                        onClear={() => updateLine(line.key, { productId: "", productName: "", price: "" })}
+                      />
+                    )}
+                    {product?.staleCost ? (
+                      <p className="text-sm text-attention">
+                        <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
+                      </p>
+                    ) : null}
+                    <div className="grid grid-cols-2 gap-3">
+                      <FieldStack>
+                        <FieldLabel htmlFor={`${nameId}-quantidade-${line.key}`}>Quantidade</FieldLabel>
+                        <input
+                          id={`${nameId}-quantidade-${line.key}`}
+                          name="line_quantity"
+                          inputMode="numeric"
+                          value={line.quantity}
+                          onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                          readOnly={sealed}
+                          className="field font-mono"
+                        />
+                      </FieldStack>
+                      <FieldStack>
+                        <FieldLabel htmlFor={`${nameId}-preco-${line.key}`}>Preço da unidade</FieldLabel>
+                        <input
+                          id={`${nameId}-preco-${line.key}`}
+                          name="line_price"
+                          inputMode="decimal"
+                          value={line.price}
+                          onChange={(event) => updateLine(line.key, { price: event.target.value })}
+                          readOnly={sealed}
+                          className="field font-mono"
+                        />
+                      </FieldStack>
+                    </div>
+                  </>
+                )}
+                {lineFiles.length > 0 ? <DownloadFiles files={lineFiles} /> : null}
+              </li>
+            )
+          })}
+        </ul>
         {sealed ? null : (
-        <button
-          type="button"
-          className="self-start text-sm text-ink underline decoration-line underline-offset-4"
-          onClick={() => {
-            const key = `nova-${nextKey.current}`
-            nextKey.current += 1
-            setLines((current) => [
-              ...current,
-              { key, id: null, productId: "", quantity: "1", price: "", locked: false, fromShelf: false, productName: "" },
-            ])
-          }}
-        >
-          Incluir produto
-        </button>
+          <button
+            type="button"
+            className="self-start text-sm text-ink underline decoration-line underline-offset-4"
+            onClick={() => {
+              const key = `nova-${nextKey.current}`
+              nextKey.current += 1
+              setLines((current) => [
+                ...current,
+                {
+                  key,
+                  id: null,
+                  productId: "",
+                  quantity: "1",
+                  price: "",
+                  locked: false,
+                  fromShelf: false,
+                  productName: "",
+                },
+              ])
+            }}
+          >
+            Incluir produto
+          </button>
         )}
       </FormSection>
 
-      <FormSection title="Desconto" titleId={`${nameId}-desconto-titulo`}>
-        <p id={`${nameId}-desconto`} className="text-sm text-muted">
-          Um só, em reais ou em porcentagem. A porcentagem incide sobre a soma dos produtos do pedido.
+      <FormSection
+        title="Desconto"
+        titleId={`${nameId}-desconto-titulo`}
+        hint="Um só, em reais ou em porcentagem. A porcentagem incide sobre a soma dos produtos."
+      >
+        <p id={`${nameId}-desconto`} className="sr-only">
+          Desconto do pedido em reais ou porcentagem.
         </p>
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap gap-4" role="radiogroup" aria-label="Tipo de desconto">
           <label className="flex items-center gap-2 text-sm text-ink">
             <input
               type="radio"
               name="discount_kind"
-                  value="reais"
-                  checked={kind === "reais"}
-                  disabled={sealed}
-                  onChange={() => {
+              value="reais"
+              checked={kind === "reais"}
+              disabled={sealed}
+              onChange={() => {
                 setKind("reais")
                 setDiscount("")
               }}
@@ -675,10 +718,10 @@ export function OrderForm({
             <input
               type="radio"
               name="discount_kind"
-                  value="percent"
-                  checked={kind === "percent"}
-                  disabled={sealed}
-                  onChange={() => {
+              value="percent"
+              checked={kind === "percent"}
+              disabled={sealed}
+              onChange={() => {
                 setKind("percent")
                 setDiscount("")
               }}
@@ -686,10 +729,10 @@ export function OrderForm({
             Em porcentagem
           </label>
         </div>
-        <div className="flex flex-col gap-2">
-          <label htmlFor={`${nameId}-valor`} className="text-sm text-ink">
+        <FieldStack>
+          <FieldLabel htmlFor={`${nameId}-valor`}>
             {kind === "reais" ? "Valor" : "Porcentagem"}
-          </label>
+          </FieldLabel>
           <input
             id={`${nameId}-valor`}
             name="discount_value"
@@ -699,29 +742,33 @@ export function OrderForm({
             readOnly={sealed}
             aria-describedby={`${nameId}-desconto`}
             placeholder={kind === "reais" ? "0,00" : "10"}
-            className="field font-mono"
+            className="field max-w-[12rem] font-mono"
           />
-        </div>
+        </FieldStack>
       </FormSection>
 
       <dl className="border-t border-line text-sm" aria-live="polite">
         <div className="flex justify-between gap-4 border-b border-line py-3">
-          <dt className="text-muted">Soma</dt>
-          <dd className="font-mono tabular-nums text-ink">{priced.ok ? formatCents(priced.linesCents) : "—"}</dd>
+          <dt className="text-[13px] text-muted">Soma</dt>
+          <dd className="font-mono tabular-nums text-ink">
+            {priced.ok ? formatCents(priced.linesCents) : "—"}
+          </dd>
         </div>
         <div className="flex justify-between gap-4 border-b border-line py-3">
-          <dt className="text-muted">Desconto</dt>
-          <dd className="font-mono tabular-nums text-ink">{priced.ok ? formatCents(priced.discountCents) : "—"}</dd>
+          <dt className="text-[13px] text-muted">Desconto</dt>
+          <dd className="font-mono tabular-nums text-ink">
+            {priced.ok ? formatCents(priced.discountCents) : "—"}
+          </dd>
         </div>
         <div className="flex items-baseline justify-between gap-4 py-4">
-          <dt className="text-ink">Total</dt>
-          <dd className="font-mono text-2xl tabular-nums text-ink">{priced.ok ? formatCents(priced.totalCents) : "—"}</dd>
+          <dt className="font-medium text-ink">Total</dt>
+          <dd className="font-mono text-2xl tabular-nums text-ink">
+            {priced.ok ? formatCents(priced.totalCents) : "—"}
+          </dd>
         </div>
       </dl>
 
-      {priced.ok ? null : (
-        <p className="text-sm text-muted">{priced.message}</p>
-      )}
+      {priced.ok ? null : <p className="text-sm text-muted">{priced.message}</p>}
 
       {pageBar ? (
         <>

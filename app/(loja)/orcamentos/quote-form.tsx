@@ -124,7 +124,7 @@ export function QuoteForm({
           {state.error}
         </p>
       ) : null}
-      <div className={footerSlot ? "flex flex-wrap items-center justify-between gap-2" : "flex flex-wrap justify-end gap-2"}>
+      <div className={footerSlot ? "flex w-full flex-wrap items-center justify-between gap-2" : "flex flex-wrap justify-end gap-2"}>
         {quoteId != null ? (
           <button
             type="submit"

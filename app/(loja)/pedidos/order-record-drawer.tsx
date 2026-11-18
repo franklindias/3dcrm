@@ -1,4 +1,6 @@
+import type { ReactNode } from "react"
 import Link from "next/link"
+import { createPortal } from "react-dom"
 import { OrderForm } from "@/app/(loja)/pedidos/order-form"
 import { OrderHeaderActions } from "@/app/(loja)/pedidos/order-header-actions"
 import { PaymentForm } from "@/app/(loja)/pedidos/payment-form"
@@ -9,12 +11,12 @@ import {
   type OrderDetailPart,
   type OrderPanelHref,
 } from "@/app/(loja)/pedidos/detail-query"
-import { readOrder, readOrderProducts, type PaymentView } from "@/app/(loja)/pedidos/read"
+import { OrderStatusChip } from "@/app/(loja)/pedidos/order-status"
+import { formatPromisedOn, readOrder, readOrderProducts, type PaymentView } from "@/app/(loja)/pedidos/read"
 import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import { SendOrderLines } from "@/app/(loja)/producao/queue"
-import { Card } from "@/components/card"
-import { Drawer } from "@/components/drawer"
+import { Drawer, useDrawerFooterElement } from "@/components/drawer"
 import { SegmentedControl } from "@/components/segmented-control"
 import { centsToReaisInput, discountToInput, formatCents } from "@/lib/money"
 import { usePageBody } from "@/lib/page"
@@ -51,8 +53,8 @@ function DrawerFormSkeleton() {
       <p className="sr-only" role="status">
         Carregando…
       </p>
-      <div className="skeleton h-11 w-full" />
-      <div className="skeleton h-11 w-40" />
+      <div className="skeleton h-12 w-full" />
+      <div className="skeleton h-11 w-48" />
       <div className="skeleton h-28 w-full" />
     </div>
   )
@@ -65,12 +67,84 @@ function ListNotice({ id, text }: { id: string; text: string }) {
       role={failure ? "alert" : "status"}
       className={
         failure
-          ? "mb-4 rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
-          : "mb-4 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]"
+          ? "rounded-[6px] bg-failure-bg px-3 py-2 text-sm text-failure"
+          : "rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]"
       }
     >
       {text}
     </p>
+  )
+}
+
+function PanelSection({
+  title,
+  titleId,
+  hint,
+  children,
+}: {
+  title: string
+  titleId: string
+  hint?: string
+  children: ReactNode
+}) {
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 id={titleId} className="text-base font-medium text-ink">
+          {title}
+        </h2>
+        {hint ? <p className="text-sm text-muted">{hint}</p> : null}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function OrderReadyDeliverFooter({
+  orderId,
+  status,
+  returnTo,
+}: {
+  orderId: number
+  status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
+  returnTo?: string
+}) {
+  const footer = useDrawerFooterElement()
+  if (status !== "ready") return null
+  const action = (
+    <OrderHeaderActions
+      orderId={orderId}
+      status={status}
+      confirmable={false}
+      deliverable
+      openLines={[]}
+      showConfirm={false}
+      showCancel={false}
+      returnTo={returnTo}
+    />
+  )
+  return footer ? createPortal(action, footer) : action
+}
+
+function OrderDrawerMeta({
+  status,
+  customerName,
+  promisedOn,
+}: {
+  status: "draft" | "confirmed" | "ready" | "canceled" | "delivered"
+  customerName: string
+  promisedOn: string | null
+}) {
+  return (
+    <div className="flex flex-col gap-2 border-b border-line pb-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <OrderStatusChip status={status} />
+        <p className="min-w-0 truncate text-base font-medium text-ink">{customerName}</p>
+      </div>
+      <p className="font-mono text-[13px] tabular-nums text-muted">
+        {promisedOn ? `Entrega ${formatPromisedOn(promisedOn)}` : "Sem data prevista"}
+      </p>
+    </div>
   )
 }
 
@@ -100,14 +174,15 @@ export function OrderRecordDrawer({
   return (
     <>
       <Drawer title={`Pedido ${orderId}`} closeHref={closeHref} wide>
-        <div className="mb-4">
+        <div className="sticky top-0 z-[1] -mx-4 mb-4 border-b border-line bg-surface px-4 pb-3">
           <SegmentedControl
             ariaLabel="Partes do pedido"
             activeId={part}
+            stretch
             options={[...orderPanelSegments(panelHref)]}
           />
         </div>
-        {notice ? <ListNotice id={noticeId ?? ""} text={notice} /> : null}
+        {notice ? <div className="mb-4"><ListNotice id={noticeId ?? ""} text={notice} /></div> : null}
         {body}
       </Drawer>
       {paying ? (
@@ -166,14 +241,20 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
   })
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
+      <OrderReadyDeliverFooter orderId={order.id} status={order.status} returnTo={returnTo} />
+      <OrderDrawerMeta
+        status={order.status}
+        customerName={order.customerName}
+        promisedOn={order.promisedOn}
+      />
       {showReadyNotice ? (
-        <p role="status" className="mb-4 rounded-[6px] bg-[#E1F3FE] px-3 py-2 text-sm text-[#1F6C9F]">
+        <p role="status" className="rounded-[6px] bg-[#E1F3FE] px-3 py-2 text-sm text-[#1F6C9F]">
           Todos os produtos do pedido estão prontos. Marque o pedido como pronto na produção.
         </p>
       ) : null}
       {unpaid ? (
-        <p className="mb-4 rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">{unpaid}</p>
+        <p className="rounded-[6px] bg-attention-bg px-3 py-2 text-sm text-attention">{unpaid}</p>
       ) : null}
 
       {detail.part === "itens" ? (
@@ -207,52 +288,50 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
           sealed={sealed}
           embedded
           dockActions
+          hideCustomerSummary
           returnTo={returnTo}
         />
       ) : null}
 
       {detail.part === "pagamento" && paymentOpen ? (
-        <Card ariaLabelledby="pagamento-titulo" className="!border-0 !p-0">
-          <h2 id="pagamento-titulo" className="text-base font-medium text-ink">
-            Pagamento
-          </h2>
+        <PanelSection title="Pagamento" titleId="pagamento-titulo">
           {canPay ? (
             <Link
               href={panelHref({ part: "pagamento", paying: true })}
               scroll={false}
-              className="btn-primary mt-4 inline-flex h-11 items-center px-4 text-sm"
+              className="btn-primary inline-flex h-11 w-fit items-center px-4 text-sm"
             >
               Lançar pagamento
             </Link>
           ) : null}
-          <dl className="mt-4 border-b border-line text-sm">
-            <div className="flex items-baseline justify-between gap-4 py-4">
+          <dl className="text-sm">
+            <div className="flex items-baseline justify-between gap-4 border-b border-line py-4">
               <dt className="text-ink">Saldo</dt>
               <dd className="font-mono text-2xl tabular-nums text-ink">{formatCents(order.balanceCents)}</dd>
             </div>
-            <div className="flex justify-between gap-4 border-t border-line py-3">
-              <dt className="text-muted">Recebido</dt>
+            <div className="flex justify-between gap-4 border-b border-line py-3">
+              <dt className="text-[13px] text-muted">Recebido</dt>
               <dd className="font-mono tabular-nums text-ink">{formatCents(order.receivedCents)}</dd>
             </div>
-            <div className="flex justify-between gap-4 border-t border-line py-3">
-              <dt className="text-muted">Total do pedido</dt>
+            <div className="flex justify-between gap-4 py-3">
+              <dt className="text-[13px] text-muted">Total do pedido</dt>
               <dd className="font-mono tabular-nums text-ink">{formatCents(order.totalCents)}</dd>
             </div>
           </dl>
           {order.payments.length === 0 ? (
-            <p className="mt-4 text-sm text-muted">
+            <p className="text-sm text-muted">
               Nenhum pagamento ainda. Lance a entrada ou o valor do pedido.
             </p>
           ) : (
-            <div className="mt-4 overflow-x-auto">
+            <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <caption className="sr-only">Pagamentos do pedido</caption>
-                <thead className="text-muted">
+                <thead>
                   <tr>
-                    <th scope="col" className="border-b border-line py-2 pe-4 font-normal">
+                    <th scope="col" className="border-b border-line py-2 pe-4 text-[13px] font-normal text-muted">
                       Meio
                     </th>
-                    <th scope="col" className="border-b border-line py-2 text-right font-normal">
+                    <th scope="col" className="border-b border-line py-2 text-right text-[13px] font-normal text-muted">
                       Valor
                     </th>
                   </tr>
@@ -270,7 +349,7 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
               </table>
             </div>
           )}
-        </Card>
+        </PanelSection>
       ) : null}
 
       {detail.part === "pagamento" && !paymentOpen ? (
@@ -279,14 +358,16 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
 
       {detail.part === "producao" ? (
         <div className="flex flex-col gap-8">
-          <section aria-labelledby="producao-titulo">
-            <h2 id="producao-titulo" className="text-base text-ink">
-              Produção
-            </h2>
-            {order.status === "draft" && order.lines.some((line) => line.availability === "for_sale") ? (
-              <p className="mt-2 text-sm text-muted">O rascunho não mexe na prateleira.</p>
-            ) : null}
-            <ul className="mt-4">
+          <PanelSection
+            title="Linhas"
+            titleId="producao-titulo"
+            hint={
+              order.status === "draft" && order.lines.some((line) => line.availability === "for_sale")
+                ? "O rascunho não mexe na prateleira."
+                : undefined
+            }
+          >
+            <ul>
               {order.lines.map((line) => {
                 const canTake =
                   order.status === "confirmed"
@@ -297,102 +378,97 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
                 return (
                   <li
                     key={line.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 first:border-t-0 first:pt-0"
                   >
-                    <span className="text-ink">
-                      {line.productName}
-                      <span className="ms-2 font-mono tabular-nums text-muted">{line.quantity}</span>
-                      {line.availability === "for_sale" ? (
-                        <span className="ms-2 text-muted">
-                          Na prateleira{" "}
-                          <span className="font-mono tabular-nums text-ink">
-                            {line.shelfQuantity.toLocaleString("pt-BR")}
-                          </span>
-                        </span>
-                      ) : null}
-                    </span>
+                    <div className="min-w-0 flex flex-col gap-1">
+                      <p className="text-sm text-ink">{line.productName}</p>
+                      <p className="font-mono text-[13px] tabular-nums text-muted">
+                        {line.quantity} un.
+                        {line.availability === "for_sale" ? (
+                          <>
+                            {" · "}
+                            Prateleira{" "}
+                            <span className="text-ink">{line.shelfQuantity.toLocaleString("pt-BR")}</span>
+                          </>
+                        ) : null}
+                      </p>
+                    </div>
                     {canTake ? (
                       <ShelfTakeButton orderId={order.id} lineId={line.id} returnTo={returnTo} />
                     ) : line.canceled ? (
-                      <span className="text-muted">Cancelado</span>
+                      <span className="text-[13px] text-muted">Cancelado</span>
                     ) : line.productionStatus ? (
-                      <span className="text-muted">{productionLabel[line.productionStatus]}</span>
+                      <span className="text-[13px] text-muted">{productionLabel[line.productionStatus]}</span>
                     ) : line.takenFromShelf ? (
-                      <span className="text-[#346538]">Atendido pelo estoque</span>
+                      <span className="text-[13px] text-[#346538]">Atendido pelo estoque</span>
                     ) : (
-                      <span className="text-muted">Fora da fila</span>
+                      <span className="text-[13px] text-muted">Fora da fila</span>
                     )}
                   </li>
                 )
               })}
             </ul>
-          </section>
+          </PanelSection>
           {order.status === "confirmed" && queueLineIds.length > 0 ? (
-            <section aria-labelledby="fila-titulo">
-              <h2 id="fila-titulo" className="text-base text-ink">
-                Fila
-              </h2>
-              <p className="mt-2 text-sm text-muted">Os produtos fora da fila entram na impressão.</p>
-              <div className="mt-4">
-                <SendOrderLines lineIds={queueLineIds} returnTo={returnTo} />
-              </div>
-            </section>
+            <PanelSection
+              title="Fila"
+              titleId="fila-titulo"
+              hint="Os produtos fora da fila entram na impressão."
+            >
+              <SendOrderLines lineIds={queueLineIds} returnTo={returnTo} />
+            </PanelSection>
           ) : null}
           {deliverable ? (
-            <section aria-labelledby="entrega-resumo-titulo" className="flex flex-col gap-3">
-              <h2 id="entrega-resumo-titulo" className="text-base text-ink">
-                Entrega
-              </h2>
-              <p className="max-w-[36rem] text-sm leading-relaxed text-muted">
-                Entregar não mexe na prateleira, no filamento nem na embalagem. Depois disso, o preço e o
-                cancelamento ficam fechados.
-              </p>
-              <OrderHeaderActions
-                orderId={order.id}
-                status={order.status}
-                confirmable={false}
-                deliverable={deliverable}
-                openLines={openLineActions}
-                showConfirm={false}
-                showCancel={false}
-                returnTo={returnTo}
-              />
-            </section>
-          ) : null}
-          {openLineActions.length > 0 && deliverable ? (
-            <OrderHeaderActions
-              orderId={order.id}
-              status={order.status}
-              confirmable={false}
-              deliverable={deliverable}
-              openLines={openLineActions}
-              showConfirm={false}
-              showDeliver={false}
-              returnTo={returnTo}
-            />
+            <PanelSection
+              title="Entrega"
+              titleId="entrega-resumo-titulo"
+              hint="Entregar não mexe na prateleira, no filamento nem na embalagem. Depois disso, o preço e o cancelamento ficam fechados."
+            >
+              {order.status === "ready" ? null : (
+                <OrderHeaderActions
+                  orderId={order.id}
+                  status={order.status}
+                  confirmable={false}
+                  deliverable={deliverable}
+                  openLines={openLineActions}
+                  showConfirm={false}
+                  showCancel={false}
+                  returnTo={returnTo}
+                />
+              )}
+              {openLineActions.length > 0 ? (
+                <OrderHeaderActions
+                  orderId={order.id}
+                  status={order.status}
+                  confirmable={false}
+                  deliverable={deliverable}
+                  openLines={openLineActions}
+                  showConfirm={false}
+                  showDeliver={false}
+                  returnTo={returnTo}
+                />
+              ) : null}
+            </PanelSection>
           ) : null}
         </div>
       ) : null}
 
       {detail.part === "arquivos" ? (
-        <Card ariaLabelledby="arquivos-titulo" className="!border-0 !p-0">
-          <h2 id="arquivos-titulo" className="text-base font-medium text-ink">
-            Arquivos
-          </h2>
+        <PanelSection title="Arquivos" titleId="arquivos-titulo">
           {fileEntries.length === 0 ? (
-            <p className="mt-4 text-sm text-muted">Nenhum arquivo nos produtos deste pedido.</p>
+            <p className="text-sm text-muted">Nenhum arquivo nos produtos deste pedido.</p>
           ) : (
-            <ul className="mt-4 flex flex-col gap-6">
+            <ul className="flex flex-col gap-6">
               {fileEntries.map((entry) => (
-                <li key={entry.productName}>
+                <li key={entry.productName} className="flex flex-col gap-2 border-t border-line pt-4 first:border-t-0 first:pt-0">
                   <p className="text-sm font-medium text-ink">{entry.productName}</p>
                   <DownloadFiles files={entry.files} />
                 </li>
               ))}
             </ul>
           )}
-        </Card>
+        </PanelSection>
       ) : null}
-    </>
+    </div>
   )
 }
