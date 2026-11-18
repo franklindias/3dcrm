@@ -22,13 +22,16 @@ const columns: { id: FlowColumn; label: string; empty: string }[] = [
   { id: "delivered", label: "Entregue", empty: "Nenhum pedido entregue." },
 ]
 
+type PaymentMark = "paid" | "partial" | "unpaid"
+
 type FlowCard = {
   id: number
   column: Exclude<FlowColumn, "handling">
-  title: string
+  kind: "quote" | "order"
   customerName: string
   pieces: string
   totalCents: number
+  payment: PaymentMark | null
   promisedOn: string | null
   urgency: PrintUrgency
   href: string
@@ -49,14 +52,21 @@ function formatDay(value: string | null): string {
   return `${match[3]}/${match[2]}`
 }
 
+function paymentOf(totalCents: number, paidCents: number): PaymentMark {
+  if (paidCents <= 0) return "unpaid"
+  if (paidCents >= totalCents) return "paid"
+  return "partial"
+}
+
 function quoteCard(quote: FlowQuote): FlowCard {
   return {
     id: quote.id,
     column: "quote",
-    title: `Orçamento ${quote.id}`,
+    kind: "quote",
     customerName: quote.customerName,
     pieces: pieceLabel(quote.pieces),
     totalCents: quote.totalCents,
+    payment: null,
     promisedOn: null,
     urgency: "open",
     href: `/orcamentos/${quote.id}`,
@@ -72,12 +82,13 @@ function orderCard(order: FlowOrder): FlowCard | null {
   return {
     id: order.id,
     column,
-    title: `Pedido ${order.id}`,
+    kind: "order",
     customerName: order.customerName,
     pieces: pieceLabel(order.lines.filter((line) => !line.canceled)),
     totalCents: order.totalCents,
+    payment: paymentOf(order.totalCents, order.paidCents),
     promisedOn: order.promisedOn,
-    urgency: printUrgency(order.promisedOn),
+    urgency: order.status === "delivered" ? "clear" : printUrgency(order.promisedOn),
     href: `/pedidos/${order.id}`,
   }
 }
@@ -112,29 +123,54 @@ function BoardSkeleton() {
   )
 }
 
-function Due({ card }: { card: FlowCard }) {
-  if (card.column === "quote" || card.column === "delivered") return null
+function DeliveryDate({ card }: { card: FlowCard }) {
+  if (card.column === "quote") return null
   const date = formatDay(card.promisedOn)
+  if (card.column === "delivered") {
+    if (!date) return null
+    return <span className="mt-0.5 block text-[12px] leading-4 text-muted">Entrega {date}</span>
+  }
   if (card.urgency === "late") {
     return (
-      <p className="mt-2">
-        <span className="inline-flex rounded-[6px] bg-failure-bg px-1.5 py-0.5 text-[12px] font-medium text-failure">
-          Atrasado{date ? ` ${date}` : ""}
-        </span>
-      </p>
+      <span className="mt-0.5 inline-flex rounded-[6px] bg-failure-bg px-1.5 py-0.5 text-[12px] font-medium text-failure">
+        Atrasado{date ? ` ${date}` : ""}
+      </span>
     )
   }
   if (card.urgency === "risk") {
     return (
-      <p className="mt-2">
-        <span className="inline-flex rounded-[6px] bg-attention-bg px-1.5 py-0.5 text-[12px] font-medium text-attention">
-          Em risco{date ? ` ${date}` : ""}
-        </span>
-      </p>
+      <span className="mt-0.5 inline-flex rounded-[6px] bg-attention-bg px-1.5 py-0.5 text-[12px] font-medium text-attention">
+        Em risco{date ? ` ${date}` : ""}
+      </span>
     )
   }
-  if (card.urgency === "open") return <p className="mt-2 text-[12px] text-muted">Sem prazo</p>
-  return <p className="mt-2 text-[12px] text-muted">{date}</p>
+  if (card.urgency === "open") {
+    return <span className="mt-0.5 block text-[12px] leading-4 text-muted">Sem prazo</span>
+  }
+  if (!date) return null
+  return <span className="mt-0.5 block text-[12px] leading-4 text-muted">{date}</span>
+}
+
+function PaymentLabel({ payment }: { payment: PaymentMark }) {
+  if (payment === "paid") {
+    return (
+      <span className="mt-0.5 inline-flex rounded-[6px] bg-[#EDF3EC] px-1.5 py-0.5 text-[11px] font-medium text-[#346538]">
+        Pago
+      </span>
+    )
+  }
+  if (payment === "partial") {
+    return (
+      <span className="mt-0.5 inline-flex rounded-[6px] bg-attention-bg px-1.5 py-0.5 text-[11px] font-medium text-attention">
+        Parcial
+      </span>
+    )
+  }
+  return (
+    <span className="mt-0.5 inline-flex rounded-[6px] bg-failure-bg px-1.5 py-0.5 text-[11px] font-medium text-failure">
+      Não pago
+    </span>
+  )
 }
 
 function FlowBoard({ cards }: { cards: FlowCard[] }) {
@@ -158,25 +194,42 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
               <p className="px-3 py-4 text-[13px] leading-relaxed text-muted">{column.empty}</p>
             ) : (
               <ul className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>li]:shrink-0">
-                {items.map((card) => (
-                  <li key={`${card.column}-${card.id}`}>
-                    <Link
-                      href={card.href}
-                      className="job-ticket block px-3 py-3"
-                      data-urgency={card.urgency === "late" || card.urgency === "risk" ? card.urgency : undefined}
-                    >
-                      <span className="flex items-start justify-between gap-3">
-                        <span className="text-sm font-medium leading-5 text-ink">{card.title}</span>
-                        <span className="shrink-0 font-mono text-[13px] leading-5 text-ink">
-                          {formatCents(card.totalCents)}
+                {items.map((card) => {
+                  const label = card.kind === "quote" ? `Orçamento ${card.id}` : `Pedido ${card.id}`
+                  const showUrgency =
+                    card.column !== "delivered" && (card.urgency === "late" || card.urgency === "risk")
+                  return (
+                    <li key={`${card.column}-${card.id}`}>
+                      <Link
+                        href={card.href}
+                        aria-label={`${label}, ${card.customerName}`}
+                        className="job-ticket block px-3 py-3"
+                        data-urgency={showUrgency ? card.urgency : undefined}
+                      >
+                        <span className="flex items-start justify-between gap-3">
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className="block truncate text-sm font-medium leading-5 text-ink"
+                              title={card.customerName}
+                            >
+                              {card.customerName}
+                            </span>
+                            <DeliveryDate card={card} />
+                          </span>
+                          <span className="flex shrink-0 flex-col items-end">
+                            <span className="font-mono text-[13px] leading-5 text-ink">
+                              {formatCents(card.totalCents)}
+                            </span>
+                            {card.payment ? <PaymentLabel payment={card.payment} /> : null}
+                          </span>
                         </span>
-                      </span>
-                      <span className="mt-0.5 block truncate text-[12px] leading-4 text-muted">{card.customerName}</span>
-                      <span className="mt-2 block truncate text-[13px] leading-5 text-ink">{card.pieces}</span>
-                      <Due card={card} />
-                    </Link>
-                  </li>
-                ))}
+                        <span className="mt-2 block truncate text-[13px] leading-5 text-ink" title={card.pieces}>
+                          {card.pieces}
+                        </span>
+                      </Link>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </section>

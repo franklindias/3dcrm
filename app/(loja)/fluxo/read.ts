@@ -1,4 +1,4 @@
-import { priceOrder, type ProductionStatus } from "@/supabase/functions/_shared/domain"
+import { priceOrder, receivedCents, type ProductionStatus } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 
 export type FlowPiece = {
@@ -26,6 +26,7 @@ export type FlowOrder = {
   status: "confirmed" | "ready" | "delivered"
   customerName: string
   totalCents: number
+  paidCents: number
   promisedOn: string | null
   lines: FlowOrderLine[]
 }
@@ -154,6 +155,7 @@ function orderFrom(row: OrderRow): FlowOrder | null {
     status,
     customerName: embeddedName(row.customers, "Cliente"),
     totalCents: priced.totalCents,
+    paidCents: 0,
     promisedOn: dateOnly(row.promised_on),
     lines: lines.map(({ name, quantity, canceled, takenFromShelf, productionStatus }) => ({
       name,
@@ -190,5 +192,26 @@ export async function readFlow(): Promise<{ quotes: FlowQuote[]; orders: FlowOrd
     const order = orderFrom(row)
     return order ? [order] : []
   })
+
+  const orderIds = orders.map((order) => order.id)
+  const paymentsResult = orderIds.length === 0
+    ? { data: [] as { order_id: number | string; amount_cents: number | string }[], error: null }
+    : await supabase.from("payments").select("order_id, amount_cents").in("order_id", orderIds)
+  if (paymentsResult.error) return { quotes: [], orders: [], error: readError }
+
+  const paymentsByOrder = new Map<number, { amountCents: number }[]>()
+  for (const payment of paymentsResult.data ?? []) {
+    const orderId = asInt(payment.order_id)
+    const amountCents = asInt(payment.amount_cents)
+    if (orderId == null || amountCents == null) continue
+    const list = paymentsByOrder.get(orderId) ?? []
+    list.push({ amountCents })
+    paymentsByOrder.set(orderId, list)
+  }
+
+  for (const order of orders) {
+    order.paidCents = receivedCents(paymentsByOrder.get(order.id) ?? [])
+  }
+
   return { quotes, orders, error: null }
 }
