@@ -87,7 +87,7 @@ Aluguel, luz da loja, internet, manutenção e marketing são gastos avulsos: va
 
 ## Painel
 
-Período: hoje, 7 dias, mês. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos.
+Período: mês. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos. Lucro bruto é vendido menos o custo de produzir as peças vendidas (material, energia, depreciação, embalagem, manipulação e falha da memória do produto). A margem média é esse lucro sobre o vendido.
 
 Também aparecem a fila, o alerta de sem pagamento, o custo desatualizado, os aniversariantes e os mínimos de insumo e de prateleira.
 

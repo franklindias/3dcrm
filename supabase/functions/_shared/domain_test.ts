@@ -33,6 +33,7 @@ import {
   panelDailySeries,
   panelFigureChangePercent,
   panelFigures,
+  panelGrossMarginPercent,
   panelPreviousCalendarMonth,
   panelRecentOrderChip,
   panelWindow,
@@ -1588,7 +1589,7 @@ Deno.test("produto arquivado sai da venda nova e o pedido antigo conserva nome e
   )
 })
 
-Deno.test("o período soma vendido, recebido, a receber e gastos em centavos", () => {
+Deno.test("o período soma vendido, recebido, a receber, gastos e lucro bruto em centavos", () => {
   // Novembro de 2026, do dia 1 ao dia 30.
   // Vendido fica em 23000: o confirmado de 15000 e o pronto de 8000.
   // O cancelado, o rascunho e o pedido de outubro ficam de fora.
@@ -1597,15 +1598,16 @@ Deno.test("o período soma vendido, recebido, a receber e gastos em centavos", (
   // A receber fica em 17000: 9000 do confirmado e 8000 do pronto.
   // O saldo do pedido de outubro não entra.
   // Gastos ficam em 35500: filamento 12000, insumo 3500 e avulso 20000.
+  // Custo dos vendidos fica em 9000; lucro bruto 14000; margem 60%.
   const figures = panelFigures({
     start: "2026-11-01",
     end: "2026-11-30",
     orders: [
-      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
-      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
-      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0 },
-      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0 },
-      { status: "confirmed", confirmedOn: "2026-10-20", totalCents: 9000, paidCents: 3000 },
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000, costCents: 6000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0, costCents: 3000 },
+      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0, costCents: 2000 },
+      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0, costCents: 500 },
+      { status: "confirmed", confirmedOn: "2026-10-20", totalCents: 9000, paidCents: 3000, costCents: 4000 },
     ],
     payments: [
       { on: "2026-11-10", amountCents: 6000 },
@@ -1629,14 +1631,16 @@ Deno.test("o período soma vendido, recebido, a receber e gastos em centavos", (
   assertEquals(figures.receivedCents, 4500)
   assertEquals(figures.receivableCents, 17000)
   assertEquals(figures.spentCents, 35500)
+  assertEquals(figures.grossProfitCents, 14000)
+  assertEquals(panelGrossMarginPercent(figures.soldCents, figures.grossProfitCents), 60)
 })
 
 Deno.test("trocar o dia troca vendido, recebido, a receber e gastos", () => {
   const books = {
     orders: [
-      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
-      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
-      { status: "delivered", confirmedOn: "2026-11-14", totalCents: 4200, paidCents: 1000 },
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000, costCents: 5000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0, costCents: 2000 },
+      { status: "delivered", confirmedOn: "2026-11-14", totalCents: 4200, paidCents: 1000, costCents: 1000 },
     ],
     payments: [
       { on: "2026-11-10", amountCents: 6000 },
@@ -1653,19 +1657,21 @@ Deno.test("trocar o dia troca vendido, recebido, a receber e gastos", () => {
   assertEquals(month.receivedCents, 4500)
   assertEquals(month.receivableCents, 20200)
   assertEquals(month.spentCents, 11400)
+  assertEquals(month.grossProfitCents, 19200)
   assertEquals(day.soldCents, 12200)
   assertEquals(day.receivedCents, -1500)
   assertEquals(day.receivableCents, 11200)
   assertEquals(day.spentCents, 7900)
+  assertEquals(day.grossProfitCents, 9200)
 })
 
 Deno.test("a série diária cobre o mês e a soma dos dias iguala o cartão", () => {
   const books = {
     orders: [
-      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000 },
-      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0 },
-      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0 },
-      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0 },
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000, costCents: 6000 },
+      { status: "ready", confirmedOn: "2026-11-14", totalCents: 8000, paidCents: 0, costCents: 3000 },
+      { status: "canceled", confirmedOn: "2026-11-11", totalCents: 4000, paidCents: 0, costCents: 2000 },
+      { status: "draft", confirmedOn: null, totalCents: 2000, paidCents: 0, costCents: 500 },
     ],
     payments: [
       { on: "2026-11-10", amountCents: 6000 },
@@ -1691,16 +1697,25 @@ Deno.test("a série diária cobre o mês e a soma dos dias iguala o cartão", ()
   let received = 0
   let receivable = 0
   let spent = 0
+  let grossProfit = 0
   for (const point of series) {
     sold += point.soldCents
     received += point.receivedCents
     receivable += point.receivableCents
     spent += point.spentCents
+    grossProfit += point.grossProfitCents
   }
   assertEquals(sold, month.soldCents)
   assertEquals(received, month.receivedCents)
   assertEquals(receivable, month.receivableCents)
   assertEquals(spent, month.spentCents)
+  assertEquals(grossProfit, month.grossProfitCents)
+})
+
+Deno.test("a margem bruta some sem venda e trunca a porcentagem", () => {
+  assertEquals(panelGrossMarginPercent(0, 0), null)
+  assertEquals(panelGrossMarginPercent(10000, 3333), 33)
+  assertEquals(panelGrossMarginPercent(10000, -500), -5)
 })
 
 Deno.test("a variação some quando o mês anterior é zero", () => {
@@ -2022,6 +2037,7 @@ Deno.test("aluguel, luz, internet, manutenção e marketing entram no gasto do p
   assertEquals(buckets.looseExpenses.map((item) => item.amountCents), [150_000, 18_750, 9_990, 6_400, 2_500, 99_999])
   assertEquals(figures.soldCents, 0)
   assertEquals(figures.spentCents, 198_140)
+  assertEquals(figures.grossProfitCents, 0)
 })
 
 Deno.test("filamento já consumido ou perdido no cancelamento continua baixado", () => {

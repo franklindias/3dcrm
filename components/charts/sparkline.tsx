@@ -6,7 +6,7 @@ import type { PanelDailyPoint } from "@/supabase/functions/_shared/domain"
 
 export type SparklineSeries = keyof Pick<
   PanelDailyPoint,
-  "soldCents" | "receivedCents" | "receivableCents" | "spentCents"
+  "soldCents" | "receivedCents" | "receivableCents" | "spentCents" | "grossProfitCents"
 >
 
 const strokeBySeries: Record<SparklineSeries, string> = {
@@ -14,6 +14,7 @@ const strokeBySeries: Record<SparklineSeries, string> = {
   receivedCents: "var(--primary)",
   receivableCents: "var(--color-attention)",
   spentCents: "var(--primary)",
+  grossProfitCents: "var(--primary)",
 }
 
 export function Sparkline({

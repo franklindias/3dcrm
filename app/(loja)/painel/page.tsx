@@ -21,6 +21,7 @@ const metricCards = [
   { key: "receivedCents" as const, label: "Recebido", series: "receivedCents" as const },
   { key: "receivableCents" as const, label: "A receber", series: "receivableCents" as const },
   { key: "spentCents" as const, label: "Gastos", series: "spentCents" as const },
+  { key: "grossProfitCents" as const, label: "Lucro bruto", series: "grossProfitCents" as const },
 ]
 
 const queueTone = {
@@ -76,7 +77,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
         </Card>
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 min-[720px]:grid-cols-2 min-[1200px]:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 min-[720px]:grid-cols-2 min-[1200px]:grid-cols-3 min-[1480px]:grid-cols-5">
             {metricCards.map((item) => (
               <MetricCard
                 key={item.key}
@@ -84,6 +85,11 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
                 label={item.label}
                 valueCents={panel.figures[item.key]}
                 changePercent={panel.changes[item.key]}
+                detail={
+                  item.key === "grossProfitCents" && panel.grossMarginPercent != null
+                    ? `${panel.grossMarginPercent}% de margem`
+                    : null
+                }
                 chart={<Sparkline points={panel.dailySeries} series={item.series} label={item.label} />}
               />
             ))}

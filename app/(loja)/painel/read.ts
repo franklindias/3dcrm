@@ -7,6 +7,7 @@ import {
   panelDailySeries,
   panelFigureChangePercent,
   panelFigures,
+  panelGrossMarginPercent,
   panelPreviousCalendarMonth,
   panelRecentOrderChip,
   periodExpenseBuckets,
@@ -19,6 +20,7 @@ import {
   type PanelFigures,
   type PanelRecentOrderChipKind,
 } from "@/supabase/functions/_shared/domain"
+import { productionCostCents } from "@/supabase/functions/_shared/pricing"
 
 export type UnpaidProduction = {
   orderId: number
@@ -147,6 +149,7 @@ export type PanelSnapshot = {
   month: string
   figures: PanelFigures
   changes: PanelFigureChanges
+  grossMarginPercent: number | null
   dailySeries: PanelDailyPoint[]
   queue: PanelQueueItem[]
   recentOrders: PanelRecentOrder[]
@@ -160,6 +163,7 @@ const emptyFigures: PanelFigures = {
   receivedCents: 0,
   receivableCents: 0,
   spentCents: 0,
+  grossProfitCents: 0,
 }
 
 const emptyChanges: PanelFigureChanges = {
@@ -167,6 +171,34 @@ const emptyChanges: PanelFigureChanges = {
   receivedCents: null,
   receivableCents: null,
   spentCents: null,
+  grossProfitCents: null,
+}
+
+function costFromMemory(value: unknown): number {
+  if (!value || typeof value !== "object") return 0
+  const record = value as Record<string, unknown>
+  const materialCents = asInt(record.materialCents as number | string | null | undefined)
+  const energyCents = asInt(record.energyCents as number | string | null | undefined)
+  const depreciationCents = asInt(record.depreciationCents as number | string | null | undefined)
+  const packagingCents = asInt(record.packagingCents as number | string | null | undefined)
+  const handlingCents = asInt(record.handlingCents as number | string | null | undefined)
+  const failureCents = asInt(record.failureCents as number | string | null | undefined)
+  if (
+    materialCents == null || energyCents == null || depreciationCents == null
+    || packagingCents == null || handlingCents == null || failureCents == null
+  ) {
+    return 0
+  }
+  return productionCostCents({
+    materialCents,
+    energyCents,
+    depreciationCents,
+    packagingCents,
+    handlingCents,
+    failureCents,
+    profitCents: 0,
+    taxCents: 0,
+  })
 }
 
 function calendarDayFromIso(iso: string | null): string | null {
@@ -191,6 +223,7 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     month,
     figures: emptyFigures,
     changes: emptyChanges,
+    grossMarginPercent: null,
     dailySeries: [],
     queue: [],
     recentOrders: [],
@@ -232,11 +265,12 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     ? { data: [], error: null }
     : await supabase
       .from("order_items")
-      .select("order_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled")
+      .select("order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled")
       .in("order_id", orderIds)
   if (lineError) return { ...failed, queueError: production.error }
 
   type LineRecord = {
+    productId: number
     quantity: number
     unitPriceCents: number
     sentToQueue: boolean
@@ -246,8 +280,10 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
   }
 
   const linesByOrder = new Map<number, LineRecord[]>()
+  const productIds = new Set<number>()
   for (const row of (lineData ?? []) as {
     order_id: number | string
+    product_id: number | string
     quantity: number | string
     unit_price_cents: number | string
     sent_to_queue: boolean
@@ -256,13 +292,16 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     canceled: boolean
   }[]) {
     const orderId = asInt(row.order_id)
+    const productId = asInt(row.product_id)
     const quantity = asInt(row.quantity)
     const unitPriceCents = asInt(row.unit_price_cents)
-    if (orderId == null || quantity == null || unitPriceCents == null) {
+    if (orderId == null || productId == null || quantity == null || unitPriceCents == null) {
       return { ...failed, queueError: production.error }
     }
+    productIds.add(productId)
     const lines = linesByOrder.get(orderId) ?? []
     lines.push({
+      productId,
       quantity,
       unitPriceCents,
       sentToQueue: row.sent_to_queue,
@@ -271,6 +310,19 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
       canceled: row.canceled,
     })
     linesByOrder.set(orderId, lines)
+  }
+
+  const productIdList = [...productIds]
+  const { data: productData, error: productError } = productIdList.length === 0
+    ? { data: [], error: null }
+    : await supabase.from("products").select("id, quote_memory").in("id", productIdList)
+  if (productError) return { ...failed, queueError: production.error }
+
+  const unitCostByProduct = new Map<number, number>()
+  for (const row of (productData ?? []) as { id: number | string; quote_memory: unknown }[]) {
+    const id = asInt(row.id)
+    if (id == null) return { ...failed, queueError: production.error }
+    unitCostByProduct.set(id, costFromMemory(row.quote_memory))
   }
 
   const paidByOrder = new Map<number, { amountCents: number }[]>()
@@ -295,6 +347,7 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     confirmedOn: string | null
     totalCents: number
     paidCents: number
+    costCents: number
   }[] = []
   for (const row of orderRows) {
     const id = asInt(row.id)
@@ -302,10 +355,12 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     const confirmedOn = row.confirmed_at == null ? null : calendarDayFromIso(row.confirmed_at)
     if (row.confirmed_at != null && confirmedOn == null) return { ...failed, queueError: production.error }
     const counts = row.status !== "draft" && row.status !== "canceled"
+    const lines = linesByOrder.get(id) ?? []
     let totalCents = 0
+    let costCents = 0
     if (counts) {
       const priced = priceOrder({
-        lines: (linesByOrder.get(id) ?? []).map((line) => ({
+        lines: lines.map((line) => ({
           quantity: line.quantity,
           unitPriceCents: line.unitPriceCents,
         })),
@@ -314,12 +369,17 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
       })
       if (!priced.ok) return { ...failed, queueError: production.error }
       totalCents = priced.totalCents
+      for (const line of lines) {
+        if (line.canceled) continue
+        costCents += (unitCostByProduct.get(line.productId) ?? 0) * line.quantity
+      }
     }
     orders.push({
       status: row.status,
       confirmedOn,
       totalCents,
       paidCents: receivedCents(paidByOrder.get(id) ?? []),
+      costCents,
     })
   }
 
@@ -347,6 +407,7 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     receivedCents: panelFigureChangePercent(figures.receivedCents, previousFigures.receivedCents),
     receivableCents: panelFigureChangePercent(figures.receivableCents, previousFigures.receivableCents),
     spentCents: panelFigureChangePercent(figures.spentCents, previousFigures.spentCents),
+    grossProfitCents: panelFigureChangePercent(figures.grossProfitCents, previousFigures.grossProfitCents),
   }
 
   type Person = { id: number; name: string; day: number; month: number }
@@ -413,6 +474,7 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
     month,
     figures,
     changes,
+    grossMarginPercent: panelGrossMarginPercent(figures.soldCents, figures.grossProfitCents),
     dailySeries,
     queue,
     recentOrders,

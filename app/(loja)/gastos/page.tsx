@@ -62,6 +62,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
     receivedCents: 0,
     receivableCents: 0,
     spentCents: point.spentCents,
+    grossProfitCents: 0,
   }))
 
   const categoryOptions = expenseCategories.map((id) => ({

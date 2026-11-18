@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1"
 
-import { quoteUnit, ratesForNewProduct, staleCost } from "./pricing.ts"
+import { productionCostCents, quoteUnit, ratesForNewProduct, staleCost } from "./pricing.ts"
 
 const vector = {
   filaments: [{ grams: 50, centsPerKg: 8000 }],
@@ -37,6 +37,7 @@ Deno.test("a memória separa as parcelas já arredondadas e o sugerido sai do to
   assertEquals(quote.memory.profitCents, 976)
   assertEquals(quote.memory.taxCents, 0)
   assertEquals(quote.suggestedCents, 2927)
+  assertEquals(productionCostCents(quote.memory), 1951)
 })
 
 Deno.test("duas linhas de filamento somam no material", () => {

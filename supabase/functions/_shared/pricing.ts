@@ -38,6 +38,16 @@ export type PriceMemory = {
   taxCents: number
 }
 
+/** Custo de produzir uma unidade: direto + falha, sem lucro nem tributo. */
+export function productionCostCents(memory: PriceMemory): number {
+  return memory.materialCents
+    + memory.energyCents
+    + memory.depreciationCents
+    + memory.packagingCents
+    + memory.handlingCents
+    + memory.failureCents
+}
+
 export type QuoteRefusal = "filament_without_purchase" | "failure_rate" | "tax_rate" | "printer_life"
 
 export type Quote =

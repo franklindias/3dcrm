@@ -1922,6 +1922,7 @@ export type PanelOrder = {
   confirmedOn: string | null
   totalCents: number
   paidCents: number
+  costCents: number
 }
 
 export type PanelFigures = {
@@ -1929,6 +1930,7 @@ export type PanelFigures = {
   receivedCents: number
   receivableCents: number
   spentCents: number
+  grossProfitCents: number
 }
 
 function moneyInWindow(rows: readonly PanelMoney[], start: string, end: string): number {
@@ -1978,6 +1980,7 @@ export type PanelDailyPoint = {
   receivedCents: number
   receivableCents: number
   spentCents: number
+  grossProfitCents: number
 }
 
 export function panelDailySeries(
@@ -1987,13 +1990,28 @@ export function panelDailySeries(
 ): PanelDailyPoint[] {
   return daysInInclusiveRange(start, end).map((on) => {
     const day = panelFigures({ ...input, start: on, end: on })
-    return { on, soldCents: day.soldCents, receivedCents: day.receivedCents, receivableCents: day.receivableCents, spentCents: day.spentCents }
+    return {
+      on,
+      soldCents: day.soldCents,
+      receivedCents: day.receivedCents,
+      receivableCents: day.receivableCents,
+      spentCents: day.spentCents,
+      grossProfitCents: day.grossProfitCents,
+    }
   })
 }
 
 export function panelFigureChangePercent(current: number, previous: number): number | null {
   if (previous === 0) return null
   return Math.trunc(((current - previous) / Math.abs(previous)) * 100)
+}
+
+/** Margem bruta média do período, em porcentagem inteira truncada. */
+export function panelGrossMarginPercent(soldCents: number, grossProfitCents: number): number | null {
+  if (!Number.isSafeInteger(soldCents) || !Number.isSafeInteger(grossProfitCents) || soldCents <= 0) {
+    return null
+  }
+  return Math.trunc((grossProfitCents / soldCents) * 100)
 }
 
 export function panelPreviousCalendarMonth(month: string): string {
@@ -2065,13 +2083,16 @@ export function panelFigures(input: {
 }): PanelFigures {
   let soldCents = 0
   let receivableCents = 0
+  let costCents = 0
   for (const order of input.orders) {
     if (order.status === "draft" || order.status === "canceled") continue
     const confirmedOn = order.confirmedOn
     if (confirmedOn == null || confirmedOn < input.start || confirmedOn > input.end) continue
     if (!Number.isSafeInteger(order.totalCents) || !Number.isSafeInteger(order.paidCents)) continue
+    if (!Number.isSafeInteger(order.costCents) || order.costCents < 0) continue
     soldCents += order.totalCents
     receivableCents += order.totalCents - order.paidCents
+    costCents += order.costCents
   }
 
   return {
@@ -2081,6 +2102,7 @@ export function panelFigures(input: {
     spentCents: moneyInWindow(input.filamentPurchases, input.start, input.end)
       + moneyInWindow(input.supplyPurchases, input.start, input.end)
       + moneyInWindow(input.looseExpenses, input.start, input.end),
+    grossProfitCents: soldCents - costCents,
   }
 }
 

@@ -7,12 +7,14 @@ export function MetricCard({
   label,
   valueCents,
   changePercent,
+  detail,
   chart,
 }: {
   id: string
   label: string
   valueCents: number
   changePercent: number | null
+  detail?: string | null
   chart: ReactNode
 }) {
   const change =
@@ -32,6 +34,7 @@ export function MetricCard({
       <p className="mt-2 font-mono text-2xl tabular-nums leading-none text-ink min-[960px]:text-3xl">
         {formatCents(valueCents)}
       </p>
+      {detail ? <p className="mt-1 text-[13px] tabular-nums text-muted">{detail}</p> : null}
       {change != null ? (
         <p
           className={[
