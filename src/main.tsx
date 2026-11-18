@@ -20,6 +20,7 @@ import ProducaoPage from "@/app/(loja)/producao/page"
 import ProdutosPage from "@/app/(loja)/produtos/page"
 import NovoProdutoPage from "@/app/(loja)/produtos/novo/page"
 import ProdutoPage from "@/app/(loja)/produtos/[id]/page"
+import CalculadoraPage from "@/app/(loja)/calculadora/page"
 import RedesPage from "@/app/(loja)/redes/page"
 import RetornoPage from "@/app/(loja)/redes/retorno/page"
 import EntrarPage from "@/app/entrar/page"
@@ -135,6 +136,7 @@ const router = createBrowserRouter([
       { path: "/produtos", element: <ProdutosPage />, handle: { title: "Produtos" } },
       { path: "/produtos/novo", element: <NovoProdutoPage />, handle: { title: "Novo produto" } },
       { path: "/produtos/:id", element: <ProdutoPage />, handle: { title: "Produto" } },
+      { path: "/calculadora", element: <CalculadoraPage />, handle: { title: "Calculadora" } },
       { path: "/orcamentos", element: <OrcamentosPage />, handle: { title: "Orçamentos" } },
       { path: "/orcamentos/novo", element: <NovoOrcamentoPage />, handle: { title: "Novo orçamento" } },
       { path: "/orcamentos/:id", element: <OrcamentoPage />, handle: { title: "Orçamento" } },

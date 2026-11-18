@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  Calculator,
   ChartLine,
   ClipboardText,
   Columns,
@@ -25,6 +26,7 @@ const icons: Record<(typeof mainSections)[number]["href"], Icon> = {
   "/orcamentos": ClipboardText,
   "/producao": Printer,
   "/produtos": Cube,
+  "/calculadora": Calculator,
   "/estoque": Stack,
   "/clientes": Users,
   "/gastos": Coins,

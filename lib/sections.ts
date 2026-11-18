@@ -30,6 +30,11 @@ export const mainSections = [
     empty: "Nenhum produto ainda. Cadastre a primeira peça para calcular o preço.",
   },
   {
+    href: "/calculadora",
+    label: "Calculadora",
+    empty: "Simule o custo e o preço sugerido sem cadastrar o produto.",
+  },
+  {
     href: "/estoque",
     label: "Estoque",
     empty: "Nenhum material ainda. Lance a primeira compra para calcular.",

@@ -1,5 +1,6 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
+import { applyCalculatorSeed, parseCalculatorSeed } from "@/app/(loja)/calculadora/query"
 import {
   parseProductPart,
   parseShelfDrawer,
@@ -72,7 +73,10 @@ async function renderEditor(
   }
   if (!read.draft) notFound()
 
-  const { draft } = read
+  const draft =
+    productId == null
+      ? applyCalculatorSeed(read.draft, parseCalculatorSeed(raw))
+      : read.draft
   pageTitle(draft.title)
   const detailParams: ProductDetailParams = { ok: params.ok }
   const tabs = productId != null ? sectionTabs(productId, detailParams, draft.availability) : []
@@ -111,7 +115,11 @@ async function renderEditor(
       ) : null}
       {part === "composicao" || part === "preco" || productId == null ? (
         <ProductForm
-          key={`${draft.productId ?? "novo"}:${part}:${draft.suggested ?? ""}`}
+          key={
+            productId == null
+              ? `novo:${draft.printerId}:${draft.minutes}:${draft.handlingMinutes}:${draft.filaments.map((line) => `${line.filamentId}-${line.grams}`).join(",")}:${draft.packaging.map((line) => `${line.skuId}-${line.quantity}`).join(",")}`
+              : `${draft.productId}:${part}:${draft.suggested ?? ""}`
+          }
           defaults={draft}
           section={productId == null ? "all" : part === "preco" ? "preco" : "composicao"}
         />
