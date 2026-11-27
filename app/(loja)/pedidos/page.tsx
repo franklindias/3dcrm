@@ -75,7 +75,9 @@ function narrowOrders(orders: OrderListItem[], state: OrderListState): OrderList
   return orders.filter((order) => {
     if (!orderInPeriod(order.confirmedAt, state.period)) return false
     if (!term) return true
-    return [order.customerName, String(order.id)].some((field) => field.toLocaleLowerCase("pt-BR").includes(term))
+    return [order.customerName, order.productLabel, String(order.id)].some((field) =>
+      field.toLocaleLowerCase("pt-BR").includes(term),
+    )
   })
 }
 
@@ -205,7 +207,7 @@ export default function Page() {
                 name="q"
                 type="search"
                 defaultValue={state.search}
-                placeholder="Cliente ou número"
+                placeholder="Cliente, produto ou número"
                 autoComplete="off"
                 spellCheck={false}
                 className="field"
@@ -417,27 +419,28 @@ async function renderResults(raw: RouteSearch) {
                 <tbody>
                   {listed.rows.map((order) => (
                     <tr key={order.id} className="hover:bg-canvas">
-                      <td className="relative h-10 border-b border-line px-6 font-mono tabular-nums text-ink">
+                      <td className="relative border-b border-line px-6 py-2 font-mono tabular-nums text-ink">
                         <span>{order.id}</span>
-                        <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} aria-label={`Abrir pedido ${order.id}`} className="absolute inset-0" />
+                        <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} aria-label={`Abrir pedido ${order.id}, ${order.customerName}, ${order.productLabel}`} className="absolute inset-0" />
                       </td>
-                      <td className="relative h-10 border-b border-line px-6 text-ink">
-                        <span>{order.customerName}</span>
-                        <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
+                      <td className="relative border-b border-line px-6 py-2 text-ink">
+                        <span className="block truncate">{order.customerName}</span>
+                        <span className="block truncate text-muted">{order.productLabel}</span>
+                        <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" title={order.productLabel} className="absolute inset-0" />
                       </td>
-                      <td className="relative h-10 border-b border-line px-6 text-end font-mono tabular-nums text-ink">
+                      <td className="relative border-b border-line px-6 py-2 text-end font-mono tabular-nums text-ink">
                         <span>{formatCents(order.totalCents)}</span>
                         <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
                       </td>
-                      <td className="relative h-10 border-b border-line px-6 text-ink">
+                      <td className="relative border-b border-line px-6 py-2 text-ink">
                         <span>{order.confirmedAt ? formatConfirmedAt(order.confirmedAt) : "—"}</span>
                         <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
                       </td>
-                      <td className="relative h-10 border-b border-line px-6 font-mono tabular-nums text-ink">
+                      <td className="relative border-b border-line px-6 py-2 font-mono tabular-nums text-ink">
                         <span>{formatPromisedOn(order.promisedOn)}</span>
                         <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
                       </td>
-                      <td className="relative h-10 border-b border-line px-6">
+                      <td className="relative border-b border-line px-6 py-2">
                         <OrderStatusChip status={order.status} />
                         <Link href={orderListHref(view, { editing: String(order.id) })} scroll={false} tabIndex={-1} aria-hidden="true" className="absolute inset-0" />
                       </td>

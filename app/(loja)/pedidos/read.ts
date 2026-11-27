@@ -61,10 +61,24 @@ export type OrderView = {
 export type OrderListItem = {
   id: number
   customerName: string
+  productLabel: string
   status: OrderView["status"]
   totalCents: number
   confirmedAt: string | null
   promisedOn: string | null
+}
+
+function productLabel(lines: OrderView["lines"]): string {
+  const active = lines.filter((line) => !line.canceled)
+  const source = active.length > 0 ? active : lines
+  const names: string[] = []
+  for (const line of source) {
+    const name = line.productName.trim()
+    if (!name || names.includes(name)) continue
+    names.push(name)
+  }
+  if (names.length === 0) return "Sem produto"
+  return names.join(", ")
 }
 
 const readError = "Não foi possível abrir o pedido. Atualize a página."
@@ -298,6 +312,7 @@ export async function readOrders(): Promise<{ orders: OrderListItem[]; error: st
     orders.push({
       id: order.id,
       customerName: order.customerName,
+      productLabel: productLabel(order.lines),
       status: order.status,
       totalCents: order.totalCents,
       confirmedAt: order.confirmedAt,

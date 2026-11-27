@@ -17,7 +17,7 @@ Os nomes estão em [GLOSSARY.md](../GLOSSARY.md). A fórmula está no [ADR 0003]
 
 ## Um dia na loja
 
-Você abre o painel e vê o que entrou, o que falta receber, a fila e quem faz aniversário. O cliente pede um suporte de câmera. Se a peça já está no catálogo, o orçamento sai do preço base. Se for a primeira vez, ela vira produto, com composição, preço e o `.3mf`. O cliente responde, o orçamento vira pedido e o pix entra. Você envia a linha para produção, baixa o arquivo e imprime. Ao concluir a impressão, saem os gramas de PLA branco e a embalagem, e o pedido vai para manipulação. No fluxo, marcar pronto leva o pedido para a coluna Pronto. Se já havia peça na prateleira, a linha é atendida pelo estoque e não entra na fila.
+Você abre o painel e vê o que entrou, o que falta receber, a fila e quem faz aniversário. O cliente pede um suporte de câmera. Se a peça já está no catálogo, o orçamento sai do preço base. Se for a primeira vez, ela vira produto, com composição, preço e o `.3mf`. O cliente responde, o orçamento vira pedido e o pix entra em qualquer status. Você envia a linha para produção, baixa o arquivo e imprime. Ao concluir a impressão, saem os gramas de PLA branco e a embalagem, e o pedido vai para manipulação. No fluxo, cada cartão avança para a etapa seguinte: imprimir, manipulação, pronto e entrega. Se já havia peça na prateleira, a linha é atendida pelo estoque e não entra na fila.
 
 ## O que existe
 
@@ -129,7 +129,7 @@ Aceite: pedido sem cliente não grava. Rascunho não conta como última venda.
 
 Linhas, desconto, confirmação, pagamento e prateleira quando houver saldo.
 
-Aceite: rascunho não recebe pagamento nem baixa prateleira. Desconto acima da soma não grava. Aceitar orçamento cria pedido confirmado sem entrar na fila.
+Aceite: qualquer status recebe pagamento, inclusive rascunho, pronto e entregue. Rascunho não baixa prateleira. Desconto acima da soma não grava. Aceitar orçamento cria pedido confirmado sem entrar na fila.
 
 ### 7. Produção
 

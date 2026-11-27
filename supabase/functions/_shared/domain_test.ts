@@ -762,7 +762,7 @@ Deno.test("há um desconto só, em reais ou em porcentagem", () => {
   )
 })
 
-Deno.test("o rascunho não grava sem cliente e não leva pagamento, fila nem prateleira", () => {
+Deno.test("o rascunho não grava sem cliente e começa sem pagamento, fila nem prateleira", () => {
   assertEquals(
     draftOrder({
       customerId: null,
@@ -1207,7 +1207,7 @@ Deno.test("a última venda é o pedido confirmado mais recente que não foi canc
   assertEquals(lastSale([{ id: "rascunho", status: "draft", confirmedOn: null }]), null)
 })
 
-Deno.test("o rascunho não recebe pagamento", () => {
+Deno.test("qualquer status do pedido recebe pagamento", () => {
   const draft = draftOrder({
     customerId: "cliente-1",
     lines: [{ ...suporte, unitPriceCents: 2_000 }],
@@ -1217,11 +1217,41 @@ Deno.test("o rascunho não recebe pagamento", () => {
   })
   if (!draft.ok) throw new Error(draft.message)
 
-  assertEquals(recordPayment(draft.order, { method: "pix", amountCents: 400 }), {
-    ok: false,
-    message: "O rascunho não recebe pagamento.",
-  })
+  const paid = recordPayment(draft.order, { method: "pix", amountCents: 400 })
+  if (!paid.ok) throw new Error(paid.message)
+  assertEquals(paid.order.status, "draft")
+  assertEquals(paid.order.payments, [{ method: "pix", amountCents: 400 }])
   assertEquals(draft.order.payments, [])
+
+  const kept = draftOrder({
+    customerId: "cliente-1",
+    lines: [{ ...suporte, unitPriceCents: 2_000 }],
+    reaisCents: 500,
+    basisPoints: null,
+    existing: [],
+    status: "draft",
+    payments: paid.order.payments,
+  })
+  if (!kept.ok) throw new Error(kept.message)
+  assertEquals(kept.order.payments, paid.order.payments)
+
+  const confirmed = confirmOrder(draft.order, "2026-11-14T15:00:00.000Z")
+  if (!confirmed.ok) throw new Error(confirmed.message)
+  const delivered = recordPayment(
+    { ...confirmed.order, status: "delivered" },
+    { method: "card", amountCents: -100 },
+  )
+  if (!delivered.ok) throw new Error(delivered.message)
+  assertEquals(delivered.order.status, "delivered")
+  assertEquals(delivered.order.payments, [{ method: "card", amountCents: -100 }])
+
+  const canceled = recordPayment(
+    { ...confirmed.order, status: "canceled" },
+    { method: "cash", amountCents: 100 },
+  )
+  if (!canceled.ok) throw new Error(canceled.message)
+  assertEquals(canceled.order.status, "canceled")
+  assertEquals(canceled.order.payments, [{ method: "cash", amountCents: 100 }])
 })
 
 Deno.test("a entrada é um pagamento menor e o saldo desconta cada meio", () => {

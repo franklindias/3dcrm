@@ -21,6 +21,11 @@ export type FlowOrderLine = {
   productionStatus: ProductionStatus | null
 }
 
+export type FlowPrinter = {
+  id: number
+  name: string
+}
+
 export type FlowOrder = {
   id: number
   status: "confirmed" | "ready" | "delivered"
@@ -214,4 +219,19 @@ export async function readFlow(): Promise<{ quotes: FlowQuote[]; orders: FlowOrd
   }
 
   return { quotes, orders, error: null }
+}
+
+export async function readFlowPrinters(): Promise<FlowPrinter[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("printers")
+    .select("id, name")
+    .order("name", { ascending: true })
+  if (error || !data) return []
+  return data.flatMap((row) => {
+    const id = asInt(row.id)
+    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : null
+    if (id == null || name == null) return []
+    return [{ id, name }]
+  })
 }

@@ -227,12 +227,9 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
   )
   const deliverable = order.status === "confirmed" || order.status === "ready"
   const sealed = order.status === "delivered" || order.status === "canceled"
-  const canPay = !sealed
   const queueLineIds = order.lines.flatMap((line) =>
     line.sentToQueue || line.takenFromShelf || line.canceled ? [] : [line.id],
   )
-  const paymentOpen =
-    order.status === "confirmed" || order.status === "ready" || order.status === "delivered" || order.status === "canceled"
   const returnTo = panelHref({ part: detail.part })
   const fileEntries = order.lines.flatMap((line) => {
     const productFiles = files.links[String(line.productId)] ?? []
@@ -293,17 +290,15 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
         />
       ) : null}
 
-      {detail.part === "pagamento" && paymentOpen ? (
+      {detail.part === "pagamento" ? (
         <PanelSection title="Pagamento" titleId="pagamento-titulo">
-          {canPay ? (
-            <Link
-              href={panelHref({ part: "pagamento", paying: true })}
-              scroll={false}
-              className="btn-primary inline-flex h-11 w-fit items-center px-4 text-sm"
-            >
-              Lançar pagamento
-            </Link>
-          ) : null}
+          <Link
+            href={panelHref({ part: "pagamento", paying: true })}
+            scroll={false}
+            className="btn-primary inline-flex h-11 w-fit items-center px-4 text-sm"
+          >
+            Lançar pagamento
+          </Link>
           <dl className="text-sm">
             <div className="flex items-baseline justify-between gap-4 border-b border-line py-4">
               <dt className="text-ink">Saldo</dt>
@@ -350,10 +345,6 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
             </div>
           )}
         </PanelSection>
-      ) : null}
-
-      {detail.part === "pagamento" && !paymentOpen ? (
-        <p className="text-sm text-muted">Confirme o pedido para lançar pagamentos.</p>
       ) : null}
 
       {detail.part === "producao" ? (

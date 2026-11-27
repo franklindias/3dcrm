@@ -48,7 +48,6 @@ const knownErrors = [
   "Não foi possível salvar o pedido.",
   "Informe a data prevista de entrega.",
   "Não foi possível salvar a data prevista de entrega.",
-  "O rascunho não recebe pagamento.",
   "Escolha pix, dinheiro ou cartão.",
   "Informe o valor do pagamento.",
   "O total não pode ficar menor do que já foi pago.",
@@ -418,10 +417,6 @@ async function pay(supabase: SupabaseClient, command: PayCommand): Promise<Respo
   const label = "Não foi possível lançar o pagamento."
   const loaded = await loadOrder(supabase, command.orderId, label)
   const stored = loaded.order.status
-  if (stored === "draft") throw new Error("O rascunho não recebe pagamento.")
-  if (stored !== "confirmed" && stored !== "ready" && stored !== "delivered" && stored !== "canceled") {
-    throw new Error(label)
-  }
   const reaisCents = loaded.order.discount_kind === "reais"
     ? asInt(loaded.order.discount_cents, label)
     : null

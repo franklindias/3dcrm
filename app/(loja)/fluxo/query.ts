@@ -7,6 +7,13 @@ export type FlowParams = OrderDetailParams & {
   ok?: string
 }
 
+const okText: Record<string, string> = {
+  pronto: "Pedido pronto",
+  entregue: "Pedido entregue",
+  impressao: "Impressão começada",
+  manipulacao: "Pedido em manipulação",
+}
+
 export type FlowState = {
   orderId: string | null
   quoteId: string | null
@@ -14,6 +21,7 @@ export type FlowState = {
   paying: boolean
   notice?: string
   readyNotice: boolean
+  okNotice: string | null
 }
 
 function idFrom(raw: string | undefined): string | null {
@@ -31,6 +39,7 @@ export function parseFlow(params: FlowParams): FlowState {
     paying: Boolean(orderId && detail.paying),
     notice: detail.notice,
     readyNotice: params.ok === "pronto",
+    okNotice: params.ok ? okText[params.ok] ?? null : null,
   }
 }
 

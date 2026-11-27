@@ -796,7 +796,6 @@ const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
 const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
 const ALREADY_DELIVERED = "Esse pedido já foi entregue."
-const DRAFT_PAYMENT = "O rascunho não recebe pagamento."
 const BELOW_PAID = "O total não pode ficar menor do que já foi pago."
 const PERCENT_SCALE = 10_000
 
@@ -1005,9 +1004,6 @@ export function draftOrder(input: {
 
   const status = input.status ?? "draft"
   const payments = (input.payments ?? []).map((payment) => ({ ...payment }))
-  if (status !== "confirmed" && payments.length > 0) {
-    return { ok: false, message: DRAFT_PAYMENT }
-  }
   const covered = totalCoversReceived(priced.totalCents, receivedCents(payments))
   if (!covered.ok) return covered
 
@@ -1073,9 +1069,6 @@ export function recordPayment(
   order: Order,
   input: { method: string; amountCents: number },
 ): OrderDecision {
-  if (order.status !== "confirmed" && order.status !== "delivered" && order.status !== "canceled") {
-    return { ok: false, message: DRAFT_PAYMENT }
-  }
   if (!isPaymentMethod(input.method)) {
     return { ok: false, message: PAYMENT_METHOD }
   }

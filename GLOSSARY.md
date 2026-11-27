@@ -92,7 +92,7 @@ Sinônimos fora do glossário: cotação, estimativa, simulação.
 
 ## Pedido
 
-Venda com cliente, uma ou mais linhas, um desconto e a data prevista de entrega. A data é um dia, pode ficar vazia e para na entrega. Nasce rascunho. Confirmado recebe pagamento, fila e prateleira. Entregue fecha.
+Venda com cliente, uma ou mais linhas, um desconto e a data prevista de entrega. A data é um dia, pode ficar vazia e para na entrega. Nasce rascunho. Qualquer status recebe pagamento. Confirmado recebe fila e prateleira. Entregue fecha preço, linhas e cancelamento; devolução continua sendo pagamento negativo.
 
 No código: `Order`.
 

@@ -116,17 +116,14 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
   )
   const deliverable = order.status === "confirmed" || order.status === "ready"
   const sealed = order.status === "delivered" || order.status === "canceled"
-  const canPay = !sealed
   const queueLineIds = order.lines.flatMap((line) =>
     line.sentToQueue || line.takenFromShelf || line.canceled ? [] : [line.id],
   )
-  const paymentOpen =
-    order.status === "confirmed" || order.status === "ready" || order.status === "delivered" || order.status === "canceled"
   const closeHref = orderDetailHref(orderId, { part: detail.part })
   const showBar =
     (detail.part === "itens" && !sealed)
     || deliverable
-    || (canPay && paymentOpen && detail.part === "pagamento")
+    || detail.part === "pagamento"
     || (order.status === "confirmed" && detail.part === "producao" && queueLineIds.length > 0)
 
   const fileEntries = order.lines.flatMap((line) => {
@@ -252,19 +249,17 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
             />
           ) : null}
 
-          {detail.part === "pagamento" && paymentOpen ? (
+          {detail.part === "pagamento" ? (
             <Card ariaLabelledby="pagamento-titulo" className="max-w-[40rem]">
               <h2 id="pagamento-titulo" className="text-base font-medium text-ink">Pagamento</h2>
-              {canPay ? (
-                <DockItem order={60}>
-                  <Link
-                    href={orderDetailHref(orderId, { part: "pagamento", paying: true })}
-                    className="btn-primary inline-flex h-11 items-center px-4 text-sm"
-                  >
-                    Lançar pagamento
-                  </Link>
-                </DockItem>
-              ) : null}
+              <DockItem order={60}>
+                <Link
+                  href={orderDetailHref(orderId, { part: "pagamento", paying: true })}
+                  className="btn-primary inline-flex h-11 items-center px-4 text-sm"
+                >
+                  Lançar pagamento
+                </Link>
+              </DockItem>
               <dl className="mt-4 border-b border-line text-sm">
                 <div className="flex items-baseline justify-between gap-4 py-4">
                   <dt className="text-ink">Saldo</dt>
@@ -412,7 +407,7 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
         </article>
         </OrderDock>
       </InertWhenDrawer>
-      {detail.paying && order.status !== "canceled" && order.status !== "delivered" ? (
+      {detail.paying ? (
         <Drawer title="Lançar pagamento" closeHref={closeHref}>
           <PaymentForm orderId={order.id} />
         </Drawer>

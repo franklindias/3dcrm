@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { HandlingReadyForm } from "@/app/(loja)/fluxo/handling-ready-form"
+import { FlowAdvance } from "@/app/(loja)/fluxo/advance-form"
 import {
   flowDrawerSearch,
   flowHref,
@@ -7,7 +7,7 @@ import {
   parseFlow,
   type FlowParams,
 } from "@/app/(loja)/fluxo/query"
-import { readFlow, type FlowOrder, type FlowPiece, type FlowQuote } from "@/app/(loja)/fluxo/read"
+import { readFlow, readFlowPrinters, type FlowOrder, type FlowPiece, type FlowPrinter, type FlowQuote } from "@/app/(loja)/fluxo/read"
 import { QuoteRecordDrawer } from "@/app/(loja)/orcamentos/quote-record-drawer"
 import { OrderRecordDrawer } from "@/app/(loja)/pedidos/order-record-drawer"
 import { Card } from "@/components/card"
@@ -202,7 +202,7 @@ function PaymentLabel({ payment }: { payment: PaymentMark }) {
   )
 }
 
-function FlowBoard({ cards }: { cards: FlowCard[] }) {
+function FlowBoard({ cards, printers }: { cards: FlowCard[]; printers: FlowPrinter[] }) {
   return (
     <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto" aria-label="Etapas do pedido">
       {columns.map((column) => {
@@ -255,9 +255,7 @@ function FlowBoard({ cards }: { cards: FlowCard[] }) {
                             {card.pieces}
                           </span>
                         </Link>
-                        {card.column === "handling" && card.kind === "order" ? (
-                          <HandlingReadyForm orderId={card.id} />
-                        ) : null}
+                        <FlowAdvance column={card.column} kind={card.kind} id={card.id} printers={printers} />
                       </div>
                     </li>
                   )
@@ -277,11 +275,10 @@ export default function Page() {
   const closeHref = flowHref()
   const drawerOpen = state.orderId != null || state.quoteId != null
   const boardNotice =
-    state.readyNotice
-      ? "Pedido pronto"
-      : state.notice && !drawerOpen
-        ? (orderNotices[state.notice] ?? quoteNotices[state.notice] ?? null)
-        : null
+    state.okNotice
+    ?? (state.notice && !drawerOpen
+      ? (orderNotices[state.notice] ?? quoteNotices[state.notice] ?? null)
+      : null)
   const body = usePageBody(
     () => renderBoard(),
     [],
@@ -330,7 +327,7 @@ export default function Page() {
 }
 
 async function renderBoard() {
-  const flow = await readFlow()
+  const [flow, printers] = await Promise.all([readFlow(), readFlowPrinters()])
   if (flow.error) {
     return (
       <Card>
@@ -347,5 +344,5 @@ async function renderBoard() {
       return card ? [card] : []
     }),
   ]
-  return <FlowBoard cards={cards} />
+  return <FlowBoard cards={cards} printers={printers} />
 }

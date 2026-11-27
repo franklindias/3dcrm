@@ -93,6 +93,15 @@ const requestBody = z.union([
     action: z.literal("finishHandling"),
     orderId: z.number().int().positive(),
   }),
+  z.object({
+    action: z.literal("printOrder"),
+    orderId: z.number().int().positive(),
+    printerId: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal("finishPrinting"),
+    orderId: z.number().int().positive(),
+  }),
 ])
 
 type LineRow = {
@@ -308,6 +317,74 @@ async function start(supabase: SupabaseClient, lineId: number, printerId: number
     unitPriceCents: saved?.unitPriceCents ?? decision.line.unitPriceCents,
     orderId: asInt(row.order_id, "Não foi possível produzir."),
   })
+}
+
+const orderLineSelect =
+  "id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id, stock_posted, orders(status)"
+
+async function loadOrderLines(supabase: SupabaseClient, orderId: number): Promise<LineRow[]> {
+  const { data, error } = await supabase
+    .from("order_items")
+    .select(orderLineSelect)
+    .eq("order_id", orderId)
+    .eq("canceled", false)
+  if (error || !data) throw new Error("Não foi possível produzir.")
+  return data as LineRow[]
+}
+
+async function printOrder(supabase: SupabaseClient, orderId: number, printerId: number): Promise<Response> {
+  const rows = await loadOrderLines(supabase, orderId)
+  const idle = rows.filter((row) =>
+    !row.taken_from_shelf
+    && !row.sent_to_queue
+    && !row.stock_posted
+    && row.production_status == null
+  )
+  if (idle.length > 0) {
+    const decision = enqueueProduction(idle.map(toLine))
+    if (!decision.ok) throw new Error(decision.message)
+    const { error } = await supabase.rpc("enqueue_order_items", {
+      p_line_ids: idle.map((row) => asInt(row.id, "Não foi possível produzir.")),
+    })
+    if (error) throw new Error(error.message)
+  }
+
+  const waitingIds = [
+    ...idle.map((row) => asInt(row.id, "Não foi possível produzir.")),
+    ...rows
+      .filter((row) => row.production_status === "waiting")
+      .map((row) => asInt(row.id, "Não foi possível produzir.")),
+  ]
+  if (waitingIds.length === 0) throw new Error("A linha precisa estar aguardando.")
+
+  for (const lineId of waitingIds) {
+    await start(supabase, lineId, printerId)
+  }
+
+  return json({ orderId, updated: waitingIds.length, status: "printing" })
+}
+
+async function finishOrderPrinting(supabase: SupabaseClient, orderId: number): Promise<Response> {
+  const rows = await loadOrderLines(supabase, orderId)
+  const printing = rows.filter((row) => row.production_status === "printing")
+  if (printing.length === 0) throw new Error("A linha precisa estar produzindo.")
+
+  const warnings: string[] = []
+  for (const row of printing) {
+    const line = toLine(row)
+    const productId = asInt(row.product_id, "Não foi possível produzir.")
+    const recipe = await composition(supabase, productId)
+    const suggested = suggestFilamentGrams(recipe.filaments, line.quantity)
+    const response = await closeLine(supabase, asInt(row.id, "Não foi possível produzir."), suggested, "complete")
+    const payload = await response.json() as { warnings?: unknown }
+    if (Array.isArray(payload.warnings)) {
+      for (const warning of payload.warnings) {
+        if (typeof warning === "string" && warning.trim()) warnings.push(warning)
+      }
+    }
+  }
+
+  return json({ orderId, updated: printing.length, warnings })
 }
 
 async function finishOrderHandling(supabase: SupabaseClient, orderId: number): Promise<Response> {
@@ -623,6 +700,12 @@ Deno.serve(async (req) => {
     }
     if (parsed.data.action === "finishHandling") {
       return await finishOrderHandling(supabase, parsed.data.orderId)
+    }
+    if (parsed.data.action === "printOrder") {
+      return await printOrder(supabase, parsed.data.orderId, parsed.data.printerId)
+    }
+    if (parsed.data.action === "finishPrinting") {
+      return await finishOrderPrinting(supabase, parsed.data.orderId)
     }
     return await closeLine(supabase, parsed.data.lineId, parsed.data.grams, parsed.data.action)
   } catch (error) {
