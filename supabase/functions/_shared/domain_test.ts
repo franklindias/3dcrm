@@ -45,6 +45,7 @@ import {
   shelvesBelowMinimum,
   shopCalendarDate,
   suggestDeliveryDate,
+  workloadPrintMinutes,
   recordFilamentPurchase,
   setSkuMinimum,
   reuseConnections,
@@ -1980,6 +1981,21 @@ Deno.test("a entrega sugerida usa horas úteis, dias mínimos e pula o fim de se
     suggestDeliveryDate({ today: wednesday, printMinutes: 10, minimumDays: 0, hoursPerDay: 0 }),
     { ok: false, message: "Informe as horas úteis por dia. De 1 a 24." },
   )
+})
+
+Deno.test("o prazo soma o que falta imprimir e o pedido atual, uma vez", () => {
+  const lines = [
+    { orderId: 1, canceled: false, takenFromShelf: false, productionStatus: "waiting" as const, printMinutes: 480 },
+    { orderId: 1, canceled: false, takenFromShelf: false, productionStatus: "printing" as const, printMinutes: 60 },
+    { orderId: 4, canceled: false, takenFromShelf: false, productionStatus: null, printMinutes: 15 },
+    { orderId: 2, canceled: false, takenFromShelf: false, productionStatus: "handling" as const, printMinutes: 900 },
+    { orderId: 2, canceled: false, takenFromShelf: true, productionStatus: null, printMinutes: 30 },
+    { orderId: 3, canceled: true, takenFromShelf: false, productionStatus: "waiting" as const, printMinutes: 100 },
+    { orderId: null, canceled: false, takenFromShelf: false, productionStatus: "waiting" as const, printMinutes: 120 },
+    { orderId: null, canceled: false, takenFromShelf: false, productionStatus: "ready" as const, printMinutes: 50 },
+  ]
+  assertEquals(workloadPrintMinutes({ lines, exceptOrderId: null, orderMinutes: 240 }), 915)
+  assertEquals(workloadPrintMinutes({ lines, exceptOrderId: 1, orderMinutes: 90 }), 225)
 })
 
 Deno.test("a entrega sugerida respeita os dias úteis configurados", () => {

@@ -7,7 +7,7 @@ import { useDrawerFooterElement } from "@/components/drawer"
 import { DockItem } from "@/app/(loja)/pedidos/order-action-bar"
 import { saveOrder, type OrderFormState } from "@/app/(loja)/pedidos/actions"
 import { searchCustomers, searchProducts, type CustomerHit } from "@/app/(loja)/pedidos/lookup"
-import { formatPromisedOn, readDeliveryLead } from "@/app/(loja)/pedidos/read"
+import { formatPromisedOn, readDeliveryLead, readOpenPrintMinutes } from "@/app/(loja)/pedidos/read"
 import { formatPrintMinutes } from "@/app/(loja)/producao/priority"
 import { MONTHS } from "@/app/(loja)/clientes/months"
 import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
@@ -31,6 +31,7 @@ export type OrderFormLine = {
   note: string
   locked: boolean
   fromShelf: boolean
+  toPrint?: boolean
   productName: string
   statusLabel?: string
 }
@@ -282,6 +283,7 @@ export function OrderForm({
     hoursPerDay: 8,
     businessDays: [...DEFAULT_BUSINESS_DAYS],
   })
+  const [backlogMinutes, setBacklogMinutes] = useState(0)
   const autoDate = useRef<string | null>(initialPromisedOn === "" ? "" : null)
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
@@ -301,15 +303,18 @@ export function OrderForm({
     readDeliveryLead().then((next) => {
       if (live) setLead(next)
     })
+    readOpenPrintMinutes(orderId).then((minutes) => {
+      if (live) setBacklogMinutes(minutes)
+    })
     return () => {
       live = false
     }
-  }, [])
+  }, [orderId])
 
-  const printMinutes = useMemo(() => {
+  const orderMinutes = useMemo(() => {
     let total = 0
     for (const line of lines) {
-      if (line.fromShelf || !line.productId) continue
+      if (line.toPrint === false || line.fromShelf || !line.productId) continue
       const quantity = parseQuantity(line.quantity)
       if (quantity == null) continue
       const product = catalog.find((item) => String(item.id) === line.productId)
@@ -317,6 +322,8 @@ export function OrderForm({
     }
     return total
   }, [lines, catalog])
+
+  const printMinutes = orderMinutes + backlogMinutes
 
   const suggestion = useMemo(() => {
     const suggested = suggestDeliveryDate({
@@ -749,7 +756,7 @@ export function OrderForm({
       <FormSection
         title="Entrega"
         titleId={`${nameId}-entrega-titulo`}
-        hint="Opcional. A sugestão soma o tempo de impressão nas horas úteis e os dias de margem."
+        hint="Opcional. A sugestão soma o que falta imprimir na loja, os itens deste pedido, as horas úteis e os dias de margem."
       >
         <FieldStack>
           <FieldLabel htmlFor={`${nameId}-entrega`}>Data prevista</FieldLabel>
@@ -771,7 +778,9 @@ export function OrderForm({
             <p className="text-sm text-muted">
               Sugestão {formatPromisedOn(suggestion.date)}
               {" · "}
-              {formatPrintMinutes(printMinutes)}
+              {backlogMinutes === 0 ? "nada em aberto" : `${formatPrintMinutes(backlogMinutes)} em aberto`}
+              {" · "}
+              {formatPrintMinutes(orderMinutes)} neste pedido
               {suggestion.printDays === 1 ? " · 1 dia de impressão" : ` · ${suggestion.printDays} dias de impressão`}
               {lead.minimumDays === 1 ? " · 1 dia de margem" : ` · ${lead.minimumDays} dias de margem`}
             </p>

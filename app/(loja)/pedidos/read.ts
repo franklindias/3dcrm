@@ -2,6 +2,7 @@ import { readCatalog } from "@/app/(loja)/produtos/read"
 import { parseReaisToCents } from "@/lib/money"
 import {
   businessDays,
+  workloadPrintMinutes,
   keptOrderLine,
   lastSale,
   orderBalanceCents,
@@ -159,6 +160,71 @@ export async function readDeliveryLead(): Promise<{
   if (hoursPerDay == null || hoursPerDay < 1 || hoursPerDay > 24) return fallback
   if (!openDays.ok) return fallback
   return { minimumDays, hoursPerDay, businessDays: openDays.days }
+}
+
+export async function readOpenPrintMinutes(exceptOrderId: number | null): Promise<number> {
+  const supabase = await createClient()
+  const [orders, replenishments] = await Promise.all([
+    supabase
+      .from("order_items")
+      .select("order_id, quantity, canceled, taken_from_shelf, production_status, products(print_minutes), orders!inner(status)")
+      .in("orders.status", ["confirmed", "ready"]),
+    supabase
+      .from("replenishments")
+      .select("quantity, production_status, products(print_minutes)")
+      .in("production_status", ["waiting", "printing"]),
+  ])
+
+  const lines: {
+    orderId: number | null
+    canceled: boolean
+    takenFromShelf: boolean
+    productionStatus: "waiting" | "printing" | "handling" | "ready" | null
+    printMinutes: number
+  }[] = []
+
+  if (!orders.error) {
+    for (const row of orders.data ?? []) {
+      const orderId = asInt(row.order_id)
+      const quantity = asInt(row.quantity)
+      if (orderId == null || quantity == null || quantity <= 0) continue
+      const minutes = embeddedPrintMinutes(row.products)
+      lines.push({
+        orderId,
+        canceled: row.canceled === true,
+        takenFromShelf: row.taken_from_shelf === true,
+        productionStatus: productionStatus(row.production_status),
+        printMinutes: minutes * quantity,
+      })
+    }
+  }
+
+  if (!replenishments.error) {
+    for (const row of replenishments.data ?? []) {
+      const quantity = asInt(row.quantity)
+      if (quantity == null || quantity <= 0) continue
+      lines.push({
+        orderId: null,
+        canceled: false,
+        takenFromShelf: false,
+        productionStatus: productionStatus(row.production_status),
+        printMinutes: embeddedPrintMinutes(row.products) * quantity,
+      })
+    }
+  }
+
+  return workloadPrintMinutes({ lines, exceptOrderId, orderMinutes: 0 })
+}
+
+function productionStatus(value: unknown): "waiting" | "printing" | "handling" | "ready" | null {
+  if (value === "waiting" || value === "printing" || value === "handling" || value === "ready") return value
+  return null
+}
+
+function embeddedPrintMinutes(products: unknown): number {
+  const row = Array.isArray(products) ? products[0] : products
+  if (!row || typeof row !== "object" || !("print_minutes" in row)) return 0
+  return Math.max(0, asInt((row as { print_minutes: number | string | null }).print_minutes) ?? 0)
 }
 
 export async function readOrderProducts(): Promise<{ products: OrderProduct[]; error: string | null }> {

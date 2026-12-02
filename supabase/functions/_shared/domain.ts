@@ -1896,6 +1896,37 @@ export function shopCalendarDate(instant: Date): string {
   return `${year}-${month}-${day}`
 }
 
+export function stillToPrint(line: {
+  canceled: boolean
+  takenFromShelf: boolean
+  productionStatus: ProductionStatus | null
+}): boolean {
+  if (line.canceled || line.takenFromShelf) return false
+  return line.productionStatus == null || line.productionStatus === "waiting" || line.productionStatus === "printing"
+}
+
+export function workloadPrintMinutes(input: {
+  lines: readonly {
+    orderId: number | null
+    canceled: boolean
+    takenFromShelf: boolean
+    productionStatus: ProductionStatus | null
+    printMinutes: number
+  }[]
+  exceptOrderId: number | null
+  orderMinutes: number
+}): number {
+  let total = 0
+  for (const line of input.lines) {
+    if (!stillToPrint(line)) continue
+    if (input.exceptOrderId != null && line.orderId === input.exceptOrderId) continue
+    if (!Number.isSafeInteger(line.printMinutes) || line.printMinutes <= 0) continue
+    total += line.printMinutes
+  }
+  if (!Number.isSafeInteger(input.orderMinutes) || input.orderMinutes <= 0) return total
+  return total + input.orderMinutes
+}
+
 export const DEFAULT_BUSINESS_DAYS = [1, 2, 3, 4, 5] as const
 
 const BUSINESS_DAYS_MESSAGE = "Marque os dias úteis. Pelo menos um, de segunda a domingo."

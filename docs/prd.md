@@ -49,7 +49,7 @@ Opcional. Enquanto aguarda, dá para mudar produtos, quantidades, preços e desc
 
 ## Pedido
 
-Rascunho guarda cliente, linhas, desconto e a data prevista. A data sugerida soma o tempo de impressão dos itens, nas horas úteis de cada dia útil, e os dias de margem dos parâmetros. A impressão começa hoje, se hoje for dia útil, ou no próximo dia útil. Dá para trocar a data. Pagamento, fila e prateleira só existem depois de confirmar.
+Rascunho guarda cliente, linhas, desconto e a data prevista. A data sugerida soma o que ainda falta imprimir na loja e os itens deste pedido que ainda serão impressos. Entram pedidos confirmados com linha não impressa e reposição que ainda está na fila. Manipulação, pronto, prateleira e cancelado ficam de fora. O pedido em edição entra uma vez, pelos itens da tela. Esse tempo vira dias úteis pelas horas de cada dia útil, e os dias de margem entram depois. A impressão começa hoje, se hoje for dia útil, ou no próximo dia útil. Dá para trocar a data. Pagamento, fila e prateleira só existem depois de confirmar.
 
 No confirmado, linha que ainda não foi enviada e não saiu da prateleira pode trocar de produto, de quantidade ou ser removida. Depois disso, produto e quantidade travam. Preço da linha e desconto seguem editáveis até a entrega, sem deixar o total abaixo do que já foi pago.
 

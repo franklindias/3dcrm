@@ -92,7 +92,7 @@ Sinônimos fora do glossário: cotação, estimativa, simulação.
 
 ## Pedido
 
-Venda com cliente, uma ou mais linhas, um desconto, a data prevista de entrega e uma observação. A data é um dia, pode ficar vazia e para na entrega. A observação é opcional e também para na entrega. Nasce rascunho. Qualquer status recebe pagamento. Confirmado recebe fila e prateleira. Entregue fecha preço, linhas e cancelamento; devolução continua sendo pagamento negativo.
+Venda com cliente, uma ou mais linhas, um desconto, a data prevista de entrega e uma observação. A data é um dia, pode ficar vazia e para na entrega. A sugestão soma o que falta imprimir nos pedidos confirmados e na reposição, mais os itens deste pedido que ainda serão impressos, nas horas úteis e nos dias de margem. A observação é opcional e também para na entrega. Nasce rascunho. Qualquer status recebe pagamento. Confirmado recebe fila e prateleira. Entregue fecha preço, linhas e cancelamento; devolução continua sendo pagamento negativo.
 
 No código: `Order`.
 

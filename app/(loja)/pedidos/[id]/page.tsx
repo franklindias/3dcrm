@@ -18,6 +18,7 @@ import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
 import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import { SendOrderLines } from "@/app/(loja)/producao/queue"
 import { Card } from "@/components/card"
+import { stillToPrint } from "@/supabase/functions/_shared/domain"
 import { Drawer } from "@/components/drawer"
 import { InertWhenDrawer } from "@/components/drawer-lock"
 import { PageHeader } from "@/components/page-header"
@@ -231,6 +232,11 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
                 note: line.note,
                 locked: line.sentToQueue || line.takenFromShelf || line.canceled,
                 fromShelf: line.takenFromShelf,
+                toPrint: stillToPrint({
+                  canceled: line.canceled,
+                  takenFromShelf: line.takenFromShelf,
+                  productionStatus: line.productionStatus,
+                }),
                 productName: line.productName,
                 statusLabel: line.canceled
                   ? "Cancelada"
