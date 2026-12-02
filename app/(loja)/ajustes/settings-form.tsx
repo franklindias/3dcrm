@@ -1,6 +1,7 @@
 "use client"
 
 import { useActionState, useEffect } from "react"
+import { DEFAULT_BUSINESS_DAYS } from "@/supabase/functions/_shared/domain"
 import { saveShopSettings, type FieldState } from "./actions"
 
 type Defaults = {
@@ -10,7 +11,20 @@ type Defaults = {
   taxRate: string
   labor: string
   filamentPurchaseCount: string
+  businessDays: number[]
+  deliveryMinimumDays: string
+  printHoursPerDay: string
 }
+
+const weekdays = [
+  { value: 1, label: "Segunda" },
+  { value: 2, label: "Terça" },
+  { value: 3, label: "Quarta" },
+  { value: 4, label: "Quinta" },
+  { value: 5, label: "Sexta" },
+  { value: 6, label: "Sábado" },
+  { value: 7, label: "Domingo" },
+]
 
 const fields = [
   {
@@ -55,6 +69,20 @@ const fields = [
     inputMode: "numeric" as const,
     key: "filamentPurchaseCount" as const,
   },
+  {
+    id: "print_hours_per_day",
+    label: "Horas úteis por dia",
+    hint: "Horas de impressão em cada dia útil. Começa em 8.",
+    inputMode: "numeric" as const,
+    key: "printHoursPerDay" as const,
+  },
+  {
+    id: "delivery_minimum_days",
+    label: "Dias de margem",
+    hint: "Dias úteis depois da impressão, no mínimo para entregar. Começa em 1. Zero entrega no fim da impressão.",
+    inputMode: "numeric" as const,
+    key: "deliveryMinimumDays" as const,
+  },
 ]
 
 export function SettingsForm({ defaults }: { defaults: Defaults }) {
@@ -66,35 +94,68 @@ export function SettingsForm({ defaults }: { defaults: Defaults }) {
     document.getElementById(invalidField)?.focus()
   }, [invalidField, state])
 
+  const daysInvalid = invalidField === "business_days"
+  const selectedDays = defaults.businessDays.length > 0 ? defaults.businessDays : [...DEFAULT_BUSINESS_DAYS]
+  const shopFields = fields.filter((field) => field.id !== "print_hours_per_day" && field.id !== "delivery_minimum_days")
+  const deliveryFields = fields.filter((field) => field.id === "print_hours_per_day" || field.id === "delivery_minimum_days")
+
+  function renderField(field: (typeof fields)[number]) {
+    const invalid = invalidField === field.id
+    const hintId = `${field.id}-dica`
+    return (
+      <div key={field.id} className="flex flex-col gap-2">
+        <label htmlFor={field.id} className="text-sm text-ink">
+          {field.label}
+        </label>
+        <input
+          id={field.id}
+          name={field.id}
+          type="text"
+          inputMode={field.inputMode}
+          autoComplete="off"
+          spellCheck={false}
+          required
+          defaultValue={defaults[field.key]}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? `${hintId} parametros-erro` : hintId}
+          className="field font-mono"
+        />
+        <p id={hintId} className="text-sm text-muted">
+          {field.hint}
+        </p>
+      </div>
+    )
+  }
+
   return (
     <form action={action} className="mt-4 flex flex-col gap-4">
-      {fields.map((field) => {
-        const invalid = invalidField === field.id
-        const hintId = `${field.id}-dica`
-        return (
-          <div key={field.id} className="flex flex-col gap-2">
-            <label htmlFor={field.id} className="text-sm text-ink">
-              {field.label}
+      {shopFields.map(renderField)}
+      <fieldset
+        id="business_days"
+        tabIndex={-1}
+        aria-invalid={daysInvalid || undefined}
+        aria-describedby={daysInvalid ? "business_days-dica parametros-erro" : "business_days-dica"}
+        className="flex flex-col gap-2"
+      >
+        <legend className="text-sm text-ink">Dias úteis</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          {weekdays.map((day) => (
+            <label key={day.value} className="flex items-center gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                name="business_days"
+                value={day.value}
+                defaultChecked={selectedDays.includes(day.value)}
+              />
+              {day.label}
             </label>
-            <input
-              id={field.id}
-              name={field.id}
-              type="text"
-              inputMode={field.inputMode}
-              autoComplete="off"
-              spellCheck={false}
-              required
-              defaultValue={defaults[field.key]}
-              aria-invalid={invalid || undefined}
-              aria-describedby={invalid ? `${hintId} parametros-erro` : hintId}
-              className="field font-mono"
-            />
-            <p id={hintId} className="text-sm text-muted">
-              {field.hint}
-            </p>
-          </div>
-        )
-      })}
+          ))}
+        </div>
+        <p id="business_days-dica" className="text-sm text-muted">
+          A impressão e a margem só contam nestes dias. Começa de segunda a sexta.
+        </p>
+      </fieldset>
+      {deliveryFields.map(renderField)}
       {state && "error" in state ? (
         <p
           id="parametros-erro"

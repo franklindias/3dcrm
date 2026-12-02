@@ -1,7 +1,7 @@
 import { clientAction } from "@/lib/nav"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { acceptPrinter } from "@/supabase/functions/_shared/domain"
+import { acceptPrinter, businessDays } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 import { parseRate, parseReaisToCentavos, parseWholeNumber } from "./money"
 
@@ -43,6 +43,27 @@ export const saveShopSettings = clientAction(async function saveShopSettings(_st
     }
   }
 
+  const chosenDays = readBusinessDays(formData)
+  if (!chosenDays.ok) {
+    return { error: chosenDays.message, field: "business_days" }
+  }
+
+  const printHoursPerDay = parseWholeNumber(readField(formData, "print_hours_per_day"))
+  if (printHoursPerDay === null || printHoursPerDay < 1 || printHoursPerDay > 24) {
+    return {
+      error: "Informe as horas úteis por dia. De 1 a 24.",
+      field: "print_hours_per_day",
+    }
+  }
+
+  const deliveryMinimumDays = parseWholeNumber(readField(formData, "delivery_minimum_days"))
+  if (deliveryMinimumDays === null || deliveryMinimumDays > 60) {
+    return {
+      error: "Informe os dias de margem. De 0 a 60.",
+      field: "delivery_minimum_days",
+    }
+  }
+
   const { error } = await shop.supabase.from("shop_settings").upsert(
     {
       owner_id: shop.ownerId,
@@ -52,6 +73,9 @@ export const saveShopSettings = clientAction(async function saveShopSettings(_st
       tax_rate: taxRate,
       labor_centavos_per_hour: labor,
       filament_purchase_count: filamentPurchaseCount,
+      business_days: chosenDays.days,
+      print_hours_per_day: printHoursPerDay,
+      delivery_minimum_days: deliveryMinimumDays,
     },
     { onConflict: "owner_id" },
   )
@@ -140,4 +164,16 @@ async function requireShop() {
 function readField(formData: FormData, name: string): string {
   const value = formData.get(name)
   return typeof value === "string" ? value : ""
+}
+
+function readBusinessDays(formData: FormData) {
+  const raw = formData.getAll("business_days")
+  const values: number[] = []
+  for (const item of raw) {
+    if (typeof item !== "string" || !/^[1-7]$/.test(item)) {
+      return businessDays([])
+    }
+    values.push(Number(item))
+  }
+  return businessDays(values)
 }

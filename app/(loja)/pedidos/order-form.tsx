@@ -7,6 +7,8 @@ import { useDrawerFooterElement } from "@/components/drawer"
 import { DockItem } from "@/app/(loja)/pedidos/order-action-bar"
 import { saveOrder, type OrderFormState } from "@/app/(loja)/pedidos/actions"
 import { searchCustomers, searchProducts, type CustomerHit } from "@/app/(loja)/pedidos/lookup"
+import { formatPromisedOn, readDeliveryLead } from "@/app/(loja)/pedidos/read"
+import { formatPrintMinutes } from "@/app/(loja)/producao/priority"
 import { MONTHS } from "@/app/(loja)/clientes/months"
 import { DownloadFiles } from "@/app/(loja)/produtos/download-files"
 import { readProductFileLinks } from "@/app/(loja)/produtos/file-links"
@@ -17,7 +19,7 @@ import {
   parsePercentToBasisPoints,
   parseReaisToCents,
 } from "@/lib/money"
-import { orderNote, priceOrder, totalCoversReceived } from "@/supabase/functions/_shared/domain"
+import { DEFAULT_BUSINESS_DAYS, orderNote, priceOrder, shopCalendarDate, suggestDeliveryDate, totalCoversReceived } from "@/supabase/functions/_shared/domain"
 import type { Customer } from "@/supabase/functions/_shared/domain"
 
 export type OrderFormLine = {
@@ -271,6 +273,16 @@ export function OrderForm({
   const [discount, setDiscount] = useState(discountValue)
   const [promisedOn, setPromisedOn] = useState(initialPromisedOn)
   const [note, setNote] = useState(initialNote)
+  const [lead, setLead] = useState<{
+    minimumDays: number
+    hoursPerDay: number
+    businessDays: number[]
+  }>({
+    minimumDays: 1,
+    hoursPerDay: 8,
+    businessDays: [...DEFAULT_BUSINESS_DAYS],
+  })
+  const autoDate = useRef<string | null>(initialPromisedOn === "" ? "" : null)
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [day, setDay] = useState("")
@@ -283,6 +295,50 @@ export function OrderForm({
   useEffect(() => {
     if (state?.error) alertRef.current?.focus()
   }, [state])
+
+  useEffect(() => {
+    let live = true
+    readDeliveryLead().then((next) => {
+      if (live) setLead(next)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const printMinutes = useMemo(() => {
+    let total = 0
+    for (const line of lines) {
+      if (line.fromShelf || !line.productId) continue
+      const quantity = parseQuantity(line.quantity)
+      if (quantity == null) continue
+      const product = catalog.find((item) => String(item.id) === line.productId)
+      total += (product?.printMinutes ?? 0) * quantity
+    }
+    return total
+  }, [lines, catalog])
+
+  const suggestion = useMemo(() => {
+    const suggested = suggestDeliveryDate({
+      today: shopCalendarDate(new Date()),
+      printMinutes,
+      minimumDays: lead.minimumDays,
+      hoursPerDay: lead.hoursPerDay,
+      businessDays: lead.businessDays,
+    })
+    return suggested.ok ? suggested : null
+  }, [printMinutes, lead])
+
+  useEffect(() => {
+    if (sealed || !suggestion) return
+    setPromisedOn((current) => {
+      if (autoDate.current !== null && (current === "" || current === autoDate.current)) {
+        autoDate.current = suggestion.date
+        return suggestion.date
+      }
+      return current
+    })
+  }, [suggestion, sealed])
 
   const priced = useMemo(() => {
     if (lines.length === 0) return { ok: false as const, message: "Inclua ao menos um produto do pedido." }
@@ -538,29 +594,10 @@ export function OrderForm({
       )}
 
       <FormSection
-        title="Entrega"
-        titleId={`${nameId}-entrega-titulo`}
-        hint="Opcional. O dia em que a peça deve sair."
-        ruled={!hideCustomerSummary || !customer}
-      >
-        <FieldStack>
-          <FieldLabel htmlFor={`${nameId}-entrega`}>Data prevista</FieldLabel>
-          <input
-            id={`${nameId}-entrega`}
-            name="promised_on"
-            type="date"
-            value={promisedOn}
-            onChange={(event) => setPromisedOn(event.target.value)}
-            readOnly={sealed}
-            className="field max-w-[16rem]"
-          />
-        </FieldStack>
-      </FormSection>
-
-      <FormSection
         title="Observação"
         titleId={`${nameId}-obs-titulo`}
         hint="Opcional. Vale para o pedido todo."
+        ruled={!hideCustomerSummary || !customer}
       >
         <FieldStack>
           <FieldLabel htmlFor={`${nameId}-obs`}>Observação do pedido</FieldLabel>
@@ -707,6 +744,51 @@ export function OrderForm({
             Incluir produto
           </button>
         )}
+      </FormSection>
+
+      <FormSection
+        title="Entrega"
+        titleId={`${nameId}-entrega-titulo`}
+        hint="Opcional. A sugestão soma o tempo de impressão nas horas úteis e os dias de margem."
+      >
+        <FieldStack>
+          <FieldLabel htmlFor={`${nameId}-entrega`}>Data prevista</FieldLabel>
+          <input
+            id={`${nameId}-entrega`}
+            name="promised_on"
+            type="date"
+            value={promisedOn}
+            onChange={(event) => {
+              autoDate.current = null
+              setPromisedOn(event.target.value)
+            }}
+            readOnly={sealed}
+            className="field max-w-[16rem]"
+          />
+        </FieldStack>
+        {suggestion && !sealed ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted">
+              Sugestão {formatPromisedOn(suggestion.date)}
+              {" · "}
+              {formatPrintMinutes(printMinutes)}
+              {suggestion.printDays === 1 ? " · 1 dia de impressão" : ` · ${suggestion.printDays} dias de impressão`}
+              {lead.minimumDays === 1 ? " · 1 dia de margem" : ` · ${lead.minimumDays} dias de margem`}
+            </p>
+            {promisedOn === suggestion.date ? null : (
+              <button
+                type="button"
+                className="self-start text-sm text-ink underline decoration-line underline-offset-4"
+                onClick={() => {
+                  autoDate.current = suggestion.date
+                  setPromisedOn(suggestion.date)
+                }}
+              >
+                Usar sugestão
+              </button>
+            )}
+          </div>
+        ) : null}
       </FormSection>
 
       <FormSection

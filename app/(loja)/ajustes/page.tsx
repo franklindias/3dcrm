@@ -3,6 +3,7 @@ import { Navigate } from "react-router"
 import { PrinterForm } from "@/app/(loja)/ajustes/printer-form"
 import { SettingsForm } from "@/app/(loja)/ajustes/settings-form"
 import { formatCentavos, formatInteger, formatRate } from "@/app/(loja)/ajustes/money"
+import { businessDays, DEFAULT_BUSINESS_DAYS } from "@/supabase/functions/_shared/domain"
 import { ajustesHref, parseAjustes, type AjustesParams } from "@/app/(loja)/ajustes/query"
 import { Card } from "@/components/card"
 import { Drawer } from "@/components/drawer"
@@ -22,6 +23,9 @@ type SettingsRow = {
   tax_rate: number | string
   labor_centavos_per_hour: number | string
   filament_purchase_count: number | string
+  business_days: number[] | null
+  delivery_minimum_days: number | string | null
+  print_hours_per_day: number | string | null
 }
 
 type PrinterRow = {
@@ -39,6 +43,15 @@ const emptySettings = {
   taxRate: "0",
   labor: "0,00",
   filamentPurchaseCount: "3",
+  businessDays: [...DEFAULT_BUSINESS_DAYS],
+  deliveryMinimumDays: "1",
+  printHoursPerDay: "8",
+}
+
+function savedBusinessDays(value: number[] | null | undefined): number[] {
+  const numbers = Array.isArray(value) ? value.map((day) => Number(day)) : []
+  const parsed = businessDays(numbers)
+  return parsed.ok ? parsed.days : [...DEFAULT_BUSINESS_DAYS]
 }
 
 export default function Page() {
@@ -61,7 +74,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
       supabase
         .from("shop_settings")
         .select(
-          "kwh_centavos, failure_rate, profit_rate, tax_rate, labor_centavos_per_hour, filament_purchase_count",
+          "kwh_centavos, failure_rate, profit_rate, tax_rate, labor_centavos_per_hour, filament_purchase_count, business_days, delivery_minimum_days, print_hours_per_day",
         )
         .maybeSingle(),
       supabase
@@ -126,6 +139,9 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
                         taxRate: formatRate(saved.tax_rate),
                         labor: formatCentavos(saved.labor_centavos_per_hour),
                         filamentPurchaseCount: formatInteger(saved.filament_purchase_count),
+                        businessDays: savedBusinessDays(saved.business_days),
+                        deliveryMinimumDays: formatInteger(saved.delivery_minimum_days ?? 1),
+                        printHoursPerDay: formatInteger(saved.print_hours_per_day ?? 8),
                       }
                     : emptySettings
                 }

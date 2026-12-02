@@ -1896,6 +1896,78 @@ export function shopCalendarDate(instant: Date): string {
   return `${year}-${month}-${day}`
 }
 
+export const DEFAULT_BUSINESS_DAYS = [1, 2, 3, 4, 5] as const
+
+const BUSINESS_DAYS_MESSAGE = "Marque os dias úteis. Pelo menos um, de segunda a domingo."
+
+export function businessDays(
+  values: readonly number[],
+): { ok: true; days: number[] } | { ok: false; message: string } {
+  if (values.length === 0 || values.length > 7) {
+    return { ok: false, message: BUSINESS_DAYS_MESSAGE }
+  }
+  const days = [...new Set(values)].sort((left, right) => left - right)
+  if (days.some((day) => !Number.isSafeInteger(day) || day < 1 || day > 7)) {
+    return { ok: false, message: BUSINESS_DAYS_MESSAGE }
+  }
+  return { ok: true, days }
+}
+
+function isoWeekday(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number)
+  const sunday = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
+  return sunday === 0 ? 7 : sunday
+}
+
+function nextOrSameOpenDay(iso: string, open: ReadonlySet<number>): string {
+  let cursor = iso
+  while (!open.has(isoWeekday(cursor))) cursor = shiftCalendarDate(cursor, 1)
+  return cursor
+}
+
+function addOpenDays(iso: string, days: number, open: ReadonlySet<number>): string {
+  let cursor = iso
+  let left = days
+  while (left > 0) {
+    cursor = shiftCalendarDate(cursor, 1)
+    if (open.has(isoWeekday(cursor))) left -= 1
+  }
+  return cursor
+}
+
+export function suggestDeliveryDate(input: {
+  today: string
+  printMinutes: number
+  minimumDays: number
+  hoursPerDay: number
+  businessDays?: readonly number[]
+}): { ok: true; date: string; printDays: number } | { ok: false; message: string } {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.today)) {
+    return { ok: false, message: "Informe a data prevista de entrega." }
+  }
+  if (!Number.isSafeInteger(input.printMinutes) || input.printMinutes < 0) {
+    return { ok: false, message: "Informe o tempo de impressão." }
+  }
+  if (!Number.isSafeInteger(input.minimumDays) || input.minimumDays < 0 || input.minimumDays > 60) {
+    return { ok: false, message: "Informe os dias de margem. De 0 a 60." }
+  }
+  if (!Number.isSafeInteger(input.hoursPerDay) || input.hoursPerDay < 1 || input.hoursPerDay > 24) {
+    return { ok: false, message: "Informe as horas úteis por dia. De 1 a 24." }
+  }
+  const openDays = businessDays(input.businessDays ?? DEFAULT_BUSINESS_DAYS)
+  if (!openDays.ok) return openDays
+
+  const open = new Set(openDays.days)
+  const printDays = input.printMinutes === 0 ? 0 : Math.ceil(input.printMinutes / (input.hoursPerDay * 60))
+  let date = input.today
+  if (printDays > 0) {
+    date = nextOrSameOpenDay(date, open)
+    date = addOpenDays(date, printDays - 1, open)
+  }
+  date = addOpenDays(date, input.minimumDays, open)
+  return { ok: true, date, printDays }
+}
+
 function shiftCalendarDate(iso: string, days: number): string {
   const [year, month, day] = iso.split("-").map(Number)
   const shifted = new Date(Date.UTC(year, month - 1, day + days))

@@ -21,7 +21,7 @@ Você abre o painel e vê o que entrou, o que falta receber, a fila e quem faz a
 
 ## O que existe
 
-- Parâmetros da loja: kWh, taxa de falha, taxa de lucro, carga tributária, custo-hora, X das compras.
+- Parâmetros da loja: kWh, taxa de falha, taxa de lucro, carga tributária, custo-hora, X das compras, dias úteis, horas úteis por dia e dias de margem.
 - Impressora: preço, vida útil em horas, watts. Várias.
 - Filamento: saldo em gramas por tipo e cor.
 - Insumo: quantidade, custo unitário, mínimo.
@@ -49,7 +49,7 @@ Opcional. Enquanto aguarda, dá para mudar produtos, quantidades, preços e desc
 
 ## Pedido
 
-Rascunho guarda cliente, linhas e desconto. Pagamento, fila e prateleira só existem depois de confirmar.
+Rascunho guarda cliente, linhas, desconto e a data prevista. A data sugerida soma o tempo de impressão dos itens, nas horas úteis de cada dia útil, e os dias de margem dos parâmetros. A impressão começa hoje, se hoje for dia útil, ou no próximo dia útil. Dá para trocar a data. Pagamento, fila e prateleira só existem depois de confirmar.
 
 No confirmado, linha que ainda não foi enviada e não saiu da prateleira pode trocar de produto, de quantidade ou ser removida. Depois disso, produto e quantidade travam. Preço da linha e desconto seguem editáveis até a entrega, sem deixar o total abaixo do que já foi pago.
 

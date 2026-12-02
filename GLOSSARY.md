@@ -12,7 +12,7 @@ Sinônimos fora do glossário: conta, organização, workspace, tenant.
 
 ## Parâmetros da loja
 
-Valor do kWh, taxa de falha, taxa de lucro, carga tributária, custo-hora da mão de obra e o X das últimas compras de filamento. X começa em 3. A carga tributária começa em zero. Mudá-los marca produto cujo preço sugerido mudaria. O preço base já gravado permanece.
+Valor do kWh, taxa de falha, taxa de lucro, carga tributária, custo-hora da mão de obra, o X das últimas compras de filamento, os dias úteis, as horas úteis por dia e os dias de margem. X começa em 3. A carga tributária começa em zero. Os dias úteis começam de segunda a sexta, as horas úteis em 8 e os dias de margem em 1. Mudar kWh, taxas ou custo-hora marca produto cujo preço sugerido mudaria. O preço base já gravado permanece. Dias úteis, horas úteis e dias de margem não mudam o preço.
 
 No código: `ShopSettings`.
 

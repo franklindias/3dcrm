@@ -49,7 +49,7 @@ export async function searchProducts(query: string): Promise<OrderProduct[]> {
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("products")
-    .select("id, name, base_cents")
+    .select("id, name, base_cents, print_minutes")
     .is("archived_at", null)
     .ilike("name", ilikePattern(trimmed))
     .order("name", { ascending: true })
@@ -61,7 +61,14 @@ export async function searchProducts(query: string): Promise<OrderProduct[]> {
     const id = asInt((row as { id: number | string }).id)
     if (id == null) continue
     const base = asInt((row as { base_cents: number | string | null }).base_cents)
-    products.push({ id, name: String((row as { name: string }).name), baseCents: base, staleCost: null })
+    const printMinutes = asInt((row as { print_minutes: number | string | null }).print_minutes) ?? 0
+    products.push({
+      id,
+      name: String((row as { name: string }).name),
+      baseCents: base,
+      printMinutes: Math.max(0, printMinutes),
+      staleCost: null,
+    })
   }
 
   const { data: sessionData } = await supabase.auth.getSession()

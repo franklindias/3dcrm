@@ -12,6 +12,7 @@ export type CatalogItem = {
   suggestedCents: number | null
   base: string | null
   baseCents: number | null
+  printMinutes: number
   staleCost: string | null
   archived: boolean
 }
@@ -169,7 +170,7 @@ export async function readCatalog(
   const supabase = await createClient()
   let query = supabase
     .from("products")
-    .select("id, name, suggested_cents, base_cents, archived_at")
+    .select("id, name, suggested_cents, base_cents, print_minutes, archived_at")
     .order("name", { ascending: true })
     .order("id", { ascending: true })
 
@@ -203,6 +204,7 @@ export async function readCatalog(
       suggestedCents,
       base: money(baseCents),
       baseCents,
+      printMinutes: Math.max(0, asInt(row.print_minutes) ?? 0),
       staleCost: marks.get(id) ?? null,
       archived: row.archived_at != null,
     }]

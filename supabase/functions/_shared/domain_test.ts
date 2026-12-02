@@ -44,6 +44,7 @@ import {
   recordLooseExpense,
   shelvesBelowMinimum,
   shopCalendarDate,
+  suggestDeliveryDate,
   recordFilamentPurchase,
   setSkuMinimum,
   reuseConnections,
@@ -1935,6 +1936,93 @@ Deno.test("hoje, 7 dias e o mês seguem o calendário de São Paulo", () => {
   const leapDay = new Date("2028-02-29T15:00:00.000Z")
   assertEquals(shopCalendarDate(leapDay), "2028-02-29")
   assertEquals(panelWindow("month", leapDay), { start: "2028-02-01", end: "2028-02-29" })
+})
+
+Deno.test("a entrega sugerida usa horas úteis, dias mínimos e pula o fim de semana", () => {
+  const wednesday = "2026-12-02"
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 0, minimumDays: 0, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-02", printDays: 0 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 0, minimumDays: 1, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-03", printDays: 0 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 240, minimumDays: 0, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-02", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 240, minimumDays: 1, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-03", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 600, minimumDays: 1, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-04", printDays: 2 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 481, minimumDays: 0, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-03", printDays: 2 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: "2026-12-05", printMinutes: 0, minimumDays: 1, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-07", printDays: 0 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: "2026-12-05", printMinutes: 60, minimumDays: 0, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-07", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: "2026-12-04", printMinutes: 480, minimumDays: 1, hoursPerDay: 8 }),
+    { ok: true, date: "2026-12-07", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({ today: wednesday, printMinutes: 10, minimumDays: 0, hoursPerDay: 0 }),
+    { ok: false, message: "Informe as horas úteis por dia. De 1 a 24." },
+  )
+})
+
+Deno.test("a entrega sugerida respeita os dias úteis configurados", () => {
+  assertEquals(
+    suggestDeliveryDate({
+      today: "2026-12-05",
+      printMinutes: 60,
+      minimumDays: 0,
+      hoursPerDay: 8,
+      businessDays: [1, 2, 3, 4, 5, 6],
+    }),
+    { ok: true, date: "2026-12-05", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({
+      today: "2026-12-02",
+      printMinutes: 0,
+      minimumDays: 1,
+      hoursPerDay: 8,
+      businessDays: [6, 7],
+    }),
+    { ok: true, date: "2026-12-05", printDays: 0 },
+  )
+  assertEquals(
+    suggestDeliveryDate({
+      today: "2026-12-04",
+      printMinutes: 480,
+      minimumDays: 1,
+      hoursPerDay: 8,
+      businessDays: [1],
+    }),
+    { ok: true, date: "2026-12-14", printDays: 1 },
+  )
+  assertEquals(
+    suggestDeliveryDate({
+      today: "2026-12-02",
+      printMinutes: 0,
+      minimumDays: 0,
+      hoursPerDay: 8,
+      businessDays: [],
+    }),
+    { ok: false, message: "Marque os dias úteis. Pelo menos um, de segunda a domingo." },
+  )
 })
 
 Deno.test("aniversário entra nos próximos 7 dias, inclusive a virada do ano", () => {

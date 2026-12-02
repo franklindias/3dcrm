@@ -1,6 +1,7 @@
 import { readCatalog } from "@/app/(loja)/produtos/read"
 import { parseReaisToCents } from "@/lib/money"
 import {
+  businessDays,
   keptOrderLine,
   lastSale,
   orderBalanceCents,
@@ -16,6 +17,7 @@ export type OrderProduct = {
   id: number
   name: string
   baseCents: number | null
+  printMinutes: number
   staleCost: string | null
 }
 
@@ -137,6 +139,28 @@ function dateOnly(value: string | null | undefined): string | null {
   return match ? match[1] : null
 }
 
+export async function readDeliveryLead(): Promise<{
+  minimumDays: number
+  hoursPerDay: number
+  businessDays: number[]
+}> {
+  const fallback = { minimumDays: 1, hoursPerDay: 8, businessDays: [1, 2, 3, 4, 5] }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("shop_settings")
+    .select("delivery_minimum_days, print_hours_per_day, business_days")
+    .maybeSingle()
+  if (error || !data) return fallback
+  const minimumDays = asInt(data.delivery_minimum_days)
+  const hoursPerDay = asInt(data.print_hours_per_day)
+  const rawDays = Array.isArray(data.business_days) ? data.business_days.map((day) => Number(day)) : []
+  const openDays = businessDays(rawDays)
+  if (minimumDays == null || minimumDays < 0 || minimumDays > 60) return fallback
+  if (hoursPerDay == null || hoursPerDay < 1 || hoursPerDay > 24) return fallback
+  if (!openDays.ok) return fallback
+  return { minimumDays, hoursPerDay, businessDays: openDays.days }
+}
+
 export async function readOrderProducts(): Promise<{ products: OrderProduct[]; error: string | null }> {
   const [forSale, madeToOrder] = await Promise.all([
     readCatalog("for_sale"),
@@ -151,6 +175,7 @@ export async function readOrderProducts(): Promise<{ products: OrderProduct[]; e
       id: item.id,
       name: item.name,
       baseCents: item.base ? parseReaisToCents(item.base) : null,
+      printMinutes: item.printMinutes,
       staleCost: item.staleCost,
       archived: item.archived,
     })),
