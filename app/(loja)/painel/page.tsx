@@ -5,14 +5,15 @@ import { Card } from "@/components/card"
 import { MetricCard } from "@/components/metric-card"
 import { MonthPicker } from "@/components/month-picker"
 import { PageHeader } from "@/components/page-header"
+import { SegmentedControl } from "@/components/segmented-control"
 import { StatusChip, type StatusChipTone } from "@/components/status-chip"
 import { readAttentionItems } from "@/lib/attention-read"
 import { onlyStrings, usePageBody, useRouteSearch } from "@/lib/page"
 import { formatCents } from "@/lib/money"
 import { sections } from "@/lib/sections"
-import { monthFromQuery, readPanel } from "@/app/(loja)/painel/read"
-import { panelCalendarMonthFromInstant } from "@/supabase/functions/_shared/domain"
-import type { PanelRecentOrderChipKind } from "@/supabase/functions/_shared/domain"
+import { monthFromQuery, readPanel, spanFromQuery } from "@/app/(loja)/painel/read"
+import { panelCalendarMonthFromInstant, panelSpanWindow } from "@/supabase/functions/_shared/domain"
+import type { PanelRecentOrderChipKind, PanelSpan } from "@/supabase/functions/_shared/domain"
 
 const section = sections[0]
 
@@ -38,6 +39,38 @@ const queueLabel = {
   ready: "Pronto",
 } as const
 
+const spanOptions: { id: PanelSpan; label: string }[] = [
+  { id: 1, label: "1 mês" },
+  { id: 3, label: "3 meses" },
+  { id: 6, label: "6 meses" },
+]
+
+function panelHref(month: string, span: PanelSpan): string {
+  const params = new URLSearchParams({ mes: month })
+  if (span !== 1) params.set("periodo", String(span))
+  return `/painel?${params.toString()}`
+}
+
+function shortMonth(month: string, withYear: boolean): string {
+  const [year, monthNum] = month.split("-").map(Number)
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
+    month: "short",
+    year: withYear ? "numeric" : undefined,
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, monthNum - 1, 1)))
+  const clean = formatted.replace(".", "")
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
+function spanLabel(endMonth: string, span: PanelSpan): string | undefined {
+  if (span === 1) return undefined
+  const months = panelSpanWindow(endMonth, span).months
+  const first = months[0] ?? endMonth
+  const last = months[months.length - 1] ?? endMonth
+  const crossesYear = first.slice(0, 4) !== last.slice(0, 4)
+  return `${shortMonth(first, crossesYear)} – ${shortMonth(last, true)}`
+}
+
 function chipTone(kind: PanelRecentOrderChipKind): StatusChipTone {
   if (kind === "awaiting_payment") return "attention"
   if (kind === "in_production") return "printing"
@@ -53,17 +86,36 @@ export default function Page() {
 }
 
 async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
-  const { mes } = onlyStrings(raw)
+  const { mes, periodo } = onlyStrings(raw)
   const month = monthFromQuery(mes)
+  const span = spanFromQuery(periodo)
   const maxMonth = panelCalendarMonthFromInstant(new Date())
-  const [panel, attention] = await Promise.all([readPanel(month), readAttentionItems()])
+  const [panel, attention] = await Promise.all([readPanel(month, span), readAttentionItems()])
   const count = new Intl.NumberFormat("pt-BR")
 
   return (
     <article className="enter">
       <PageHeader
         title={section.label}
-        filters={<MonthPicker month={month} maxMonth={maxMonth} />}
+        filters={
+          <div className="flex flex-col gap-3 min-[720px]:flex-row min-[720px]:flex-wrap min-[720px]:items-center">
+            <SegmentedControl
+              ariaLabel="Período da visão geral"
+              activeId={String(span)}
+              options={spanOptions.map((option) => ({
+                id: String(option.id),
+                label: option.label,
+                href: panelHref(month, option.id),
+              }))}
+            />
+            <MonthPicker
+              month={month}
+              maxMonth={maxMonth}
+              label={spanLabel(month, span)}
+              hrefForMonth={(value) => panelHref(value, span)}
+            />
+          </div>
+        }
         actions={
           <Link href="/pedidos?novo=1" className="btn-primary inline-flex h-11 items-center px-4 text-sm">
             Novo pedido
@@ -101,9 +153,13 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
             <h2 id="painel-grafico" className="text-base font-medium text-ink">
               Visão financeira
             </h2>
-            <p className="mt-1 text-sm text-muted">Vendido e gastos, um ponto por dia do mês.</p>
+            <p className="mt-1 text-sm text-muted">
+              {panel.seriesGrain === "month"
+                ? "Vendido e gastos, um ponto por mês."
+                : "Vendido e gastos, um ponto por dia do mês."}
+            </p>
             <div className="mt-4">
-              <FinancialChart points={panel.dailySeries} />
+              <FinancialChart points={panel.dailySeries} grain={panel.seriesGrain} />
             </div>
           </Card>
 

@@ -795,6 +795,14 @@ const ONE_DISCOUNT = "Use um desconto só, em reais ou em porcentagem."
 const DISCOUNT_OVER_SUM = "O desconto não pode passar da soma das linhas."
 const LINE_REQUIRED = "Inclua ao menos uma linha."
 const LINE_LOCKED = "Essa linha já foi enviada ou saiu da prateleira."
+const NOTE_LIMIT = 1000
+const NOTE_TOO_LONG = "A observação pode ter no máximo 1000 caracteres."
+
+export function orderNote(raw: string): { ok: true; note: string } | { ok: false; message: string } {
+  const note = raw.trim()
+  if ([...note].length > NOTE_LIMIT) return { ok: false, message: NOTE_TOO_LONG }
+  return { ok: true, note }
+}
 const ALREADY_DELIVERED = "Esse pedido já foi entregue."
 const BELOW_PAID = "O total não pode ficar menor do que já foi pago."
 const PERCENT_SCALE = 10_000
@@ -805,6 +813,7 @@ export type OrderItemInput = {
   quantity: number
   unitPriceCents: number
   staleCost: boolean
+  note?: string
 }
 
 export type ExistingOrderItem = {
@@ -829,6 +838,7 @@ export type OrderItem = {
   staleCost: boolean
   sentToQueue: boolean
   takenFromShelf: boolean
+  note: string
 }
 
 export const paymentMethods = ["pix", "cash", "card"] as const
@@ -845,6 +855,7 @@ export type Order = {
   customerId: string
   quoteId: string | null
   lines: OrderItem[]
+  note: string
   discount: Discount
   linesCents: number
   discountCents: number
@@ -949,10 +960,13 @@ export function draftOrder(input: {
   status?: "draft" | "confirmed" | "delivered"
   confirmedOn?: string | null
   payments?: readonly Payment[]
+  note?: string
 }): OrderDecision {
   if (input.status === "delivered") return { ok: false, message: ALREADY_DELIVERED }
   const customerId = input.customerId?.trim() ?? ""
   if (!customerId) return { ok: false, message: SALE_WITHOUT_CUSTOMER }
+  const noted = orderNote(input.note ?? "")
+  if (!noted.ok) return noted
 
   const seen = new Set<string>()
   const lines: OrderItem[] = []
@@ -960,6 +974,8 @@ export function draftOrder(input: {
   for (const line of input.lines) {
     const productId = line.productId.trim()
     if (!productId) return { ok: false, message: "Escolha um produto da loja." }
+    const notedLine = orderNote(line.note ?? "")
+    if (!notedLine.ok) return notedLine
 
     let sentToQueue = false
     let takenFromShelf = false
@@ -984,6 +1000,7 @@ export function draftOrder(input: {
       staleCost: line.staleCost,
       sentToQueue,
       takenFromShelf,
+      note: notedLine.note,
     })
   }
 
@@ -1014,6 +1031,7 @@ export function draftOrder(input: {
       customerId,
       quoteId: null,
       lines,
+      note: noted.note,
       discount: priced.discount,
       linesCents: priced.linesCents,
       discountCents: priced.discountCents,
@@ -1241,7 +1259,9 @@ export function acceptQuote(
         staleCost: false,
         sentToQueue: false,
         takenFromShelf: false,
+        note: "",
       })),
+      note: "",
       discount,
       linesCents: quote.linesCents,
       discountCents: quote.discountCents,
@@ -2032,6 +2052,43 @@ export function panelPreviousCalendarMonth(month: string): string {
 export function panelNextCalendarMonth(month: string): string {
   const { end } = panelCalendarMonth(month)
   return shiftCalendarDate(end, 1).slice(0, 7)
+}
+
+export const panelSpans = [1, 3, 6] as const
+
+export type PanelSpan = (typeof panelSpans)[number]
+
+export function panelSpanMonths(endMonth: string, span: PanelSpan): string[] {
+  panelCalendarMonth(endMonth)
+  const months: string[] = []
+  let current = endMonth
+  for (let index = 0; index < span; index += 1) {
+    months.push(current)
+    current = panelPreviousCalendarMonth(current)
+  }
+  return months.reverse()
+}
+
+export function panelSpanWindow(endMonth: string, span: PanelSpan): {
+  start: string
+  end: string
+  months: string[]
+} {
+  const months = panelSpanMonths(endMonth, span)
+  const first = panelCalendarMonth(months[0] ?? endMonth)
+  const last = panelCalendarMonth(months[months.length - 1] ?? endMonth)
+  return { start: first.start, end: last.end, months }
+}
+
+export function panelMonthlySeries(
+  input: Omit<Parameters<typeof panelFigures>[0], "start" | "end">,
+  months: readonly string[],
+): PanelDailyPoint[] {
+  return months.map((month) => {
+    const { start, end } = panelCalendarMonth(month)
+    const figures = panelFigures({ ...input, start, end })
+    return { on: start, ...figures }
+  })
 }
 
 export type PanelRecentOrderChipKind =

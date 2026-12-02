@@ -16,10 +16,12 @@ export function MonthPicker({
   month,
   maxMonth,
   hrefForMonth,
+  label,
 }: {
   month: string
   maxMonth: string
   hrefForMonth?: (month: string) => string
+  label?: string
 }) {
   const previous = panelPreviousCalendarMonth(month)
   const next = panelNextCalendarMonth(month)
@@ -35,7 +37,7 @@ export function MonthPicker({
       >
         <CaretLeft size={18} weight="bold" aria-hidden="true" />
       </Link>
-      <span className="min-w-[10rem] text-center text-sm font-medium text-ink">{formatMonthLabel(month)}</span>
+      <span className="min-w-[10rem] px-1 text-center text-sm font-medium text-ink">{label ?? formatMonthLabel(month)}</span>
       {canGoForward ? (
         <Link
           href={href(next)}

@@ -273,6 +273,7 @@ export default function Page() {
               productId: "",
               quantity: "1",
               price: "",
+              note: "",
               locked: false,
               fromShelf: false,
               productName: "",

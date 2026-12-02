@@ -17,7 +17,7 @@ import {
   parsePercentToBasisPoints,
   parseReaisToCents,
 } from "@/lib/money"
-import { priceOrder, totalCoversReceived } from "@/supabase/functions/_shared/domain"
+import { orderNote, priceOrder, totalCoversReceived } from "@/supabase/functions/_shared/domain"
 import type { Customer } from "@/supabase/functions/_shared/domain"
 
 export type OrderFormLine = {
@@ -26,6 +26,7 @@ export type OrderFormLine = {
   productId: string
   quantity: string
   price: string
+  note: string
   locked: boolean
   fromShelf: boolean
   productName: string
@@ -41,6 +42,7 @@ type OrderFormProps = {
   filesByProduct: Record<string, { id: number; name: string }[]>
   discountKind: "reais" | "percent"
   discountValue: string
+  note?: string
   promisedOn?: string
   confirmable: boolean
   receivedCents?: number
@@ -245,6 +247,7 @@ export function OrderForm({
   filesByProduct,
   discountKind,
   discountValue,
+  note: initialNote = "",
   promisedOn: initialPromisedOn = "",
   confirmable,
   receivedCents = 0,
@@ -267,6 +270,7 @@ export function OrderForm({
   const [kind, setKind] = useState(discountKind)
   const [discount, setDiscount] = useState(discountValue)
   const [promisedOn, setPromisedOn] = useState(initialPromisedOn)
+  const [note, setNote] = useState(initialNote)
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
   const [day, setDay] = useState("")
@@ -288,6 +292,7 @@ export function OrderForm({
       const unitPriceCents = parseReaisToCents(line.price)
       if (quantity == null) return { ok: false as const, message: "Informe a quantidade do produto." }
       if (unitPriceCents == null) return { ok: false as const, message: "Informe o preço do produto." }
+      if (!orderNote(line.note).ok) return { ok: false as const, message: "A observação pode ter no máximo 1000 caracteres." }
       pricedLines.push({ quantity, unitPriceCents })
     }
     const reaisCents = kind === "reais" ? (discount.trim() ? parseReaisToCents(discount) : 0) : null
@@ -302,8 +307,9 @@ export function OrderForm({
     if (!priced.ok) return priced
     const covered = totalCoversReceived(priced.totalCents, receivedCents)
     if (!covered.ok) return covered
+    if (!orderNote(note).ok) return { ok: false as const, message: "A observação pode ter no máximo 1000 caracteres." }
     return priced
-  }, [lines, kind, discount, receivedCents])
+  }, [lines, kind, discount, receivedCents, note])
 
   function updateLine(key: string, patch: Partial<OrderFormLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)))
@@ -551,6 +557,26 @@ export function OrderForm({
         </FieldStack>
       </FormSection>
 
+      <FormSection
+        title="Observação"
+        titleId={`${nameId}-obs-titulo`}
+        hint="Opcional. Vale para o pedido todo."
+      >
+        <FieldStack>
+          <FieldLabel htmlFor={`${nameId}-obs`}>Observação do pedido</FieldLabel>
+          <textarea
+            id={`${nameId}-obs`}
+            name="note"
+            rows={3}
+            maxLength={1000}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            readOnly={sealed}
+            className="field"
+          />
+        </FieldStack>
+      </FormSection>
+
       <FormSection title="Produtos" titleId={`${nameId}-linhas-titulo`}>
         <ul className="flex flex-col">
           {lines.map((line, index) => {
@@ -584,81 +610,72 @@ export function OrderForm({
                     </button>
                   )}
                 </div>
-                {line.locked ? (
-                  <>
-                    <input type="hidden" name="line_id" value={line.id ?? ""} />
-                    <input type="hidden" name="line_product" value={line.productId} />
-                    <input type="hidden" name="line_quantity" value={line.quantity} />
-                    <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="flex flex-col gap-1">
-                        <FieldLabel>Quantidade</FieldLabel>
-                        <p className="font-mono text-sm tabular-nums text-ink">{line.quantity} un.</p>
-                      </div>
-                      <FieldStack>
-                        <FieldLabel htmlFor={`${nameId}-preco-${line.key}`}>Preço da unidade</FieldLabel>
-                        <input
-                          id={`${nameId}-preco-${line.key}`}
-                          name="line_price"
-                          inputMode="decimal"
-                          value={line.price}
-                          onChange={(event) => updateLine(line.key, { price: event.target.value })}
-                          readOnly={sealed}
-                          className="field font-mono"
-                        />
-                      </FieldStack>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <input type="hidden" name="line_id" value={line.id ?? ""} />
-                    <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
-                    <input type="hidden" name="line_product" value={line.productId} />
-                    {sealed ? null : (
-                      <AsyncPicker
-                        id={`${nameId}-produto-${line.key}`}
-                        label="Produto"
-                        placeholder="Nome do produto"
-                        empty="Nenhum produto com esse nome."
-                        query={searchProductsQuery}
-                        selected={line.productName || null}
-                        onPick={(id) => chooseProduct(line.key, id)}
-                        onClear={() => updateLine(line.key, { productId: "", productName: "", price: "" })}
-                      />
-                    )}
-                    {product?.staleCost ? (
-                      <p className="text-sm text-attention">
-                        <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
+                <input type="hidden" name="line_id" value={line.id ?? ""} />
+                <input type="hidden" name="line_product" value={line.productId} />
+                <input type="hidden" name="line_stale" value={product?.staleCost ? "true" : "false"} />
+                {line.locked || sealed ? null : (
+                  <AsyncPicker
+                    id={`${nameId}-produto-${line.key}`}
+                    label="Produto"
+                    placeholder="Nome do produto"
+                    empty="Nenhum produto com esse nome."
+                    query={searchProductsQuery}
+                    selected={line.productName || null}
+                    onPick={(id) => chooseProduct(line.key, id)}
+                    onClear={() => updateLine(line.key, { productId: "", productName: "", price: "" })}
+                  />
+                )}
+                {product?.staleCost ? (
+                  <p className="text-sm text-attention">
+                    <span className="rounded-[6px] bg-attention-bg px-2 py-1">{product.staleCost}</span>
+                  </p>
+                ) : null}
+                <div className="grid grid-cols-2 gap-3">
+                  <FieldStack>
+                    <FieldLabel htmlFor={`${nameId}-quantidade-${line.key}`}>Quantidade</FieldLabel>
+                    <input
+                      id={`${nameId}-quantidade-${line.key}`}
+                      name="line_quantity"
+                      inputMode="numeric"
+                      value={line.quantity}
+                      onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                      readOnly={line.locked || sealed}
+                      aria-describedby={line.locked ? `${nameId}-quantidade-trava-${line.key}` : undefined}
+                      className="field font-mono"
+                    />
+                    {line.locked && !sealed ? (
+                      <p id={`${nameId}-quantidade-trava-${line.key}`} className="text-[13px] text-muted">
+                        A quantidade fica travada depois que a linha vai para a fila ou sai da prateleira.
                       </p>
                     ) : null}
-                    <div className="grid grid-cols-2 gap-3">
-                      <FieldStack>
-                        <FieldLabel htmlFor={`${nameId}-quantidade-${line.key}`}>Quantidade</FieldLabel>
-                        <input
-                          id={`${nameId}-quantidade-${line.key}`}
-                          name="line_quantity"
-                          inputMode="numeric"
-                          value={line.quantity}
-                          onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                          readOnly={sealed}
-                          className="field font-mono"
-                        />
-                      </FieldStack>
-                      <FieldStack>
-                        <FieldLabel htmlFor={`${nameId}-preco-${line.key}`}>Preço da unidade</FieldLabel>
-                        <input
-                          id={`${nameId}-preco-${line.key}`}
-                          name="line_price"
-                          inputMode="decimal"
-                          value={line.price}
-                          onChange={(event) => updateLine(line.key, { price: event.target.value })}
-                          readOnly={sealed}
-                          className="field font-mono"
-                        />
-                      </FieldStack>
-                    </div>
-                  </>
-                )}
+                  </FieldStack>
+                  <FieldStack>
+                    <FieldLabel htmlFor={`${nameId}-preco-${line.key}`}>Preço da unidade</FieldLabel>
+                    <input
+                      id={`${nameId}-preco-${line.key}`}
+                      name="line_price"
+                      inputMode="decimal"
+                      value={line.price}
+                      onChange={(event) => updateLine(line.key, { price: event.target.value })}
+                      readOnly={sealed}
+                      className="field font-mono"
+                    />
+                  </FieldStack>
+                </div>
+                <FieldStack>
+                  <FieldLabel htmlFor={`${nameId}-obs-linha-${line.key}`}>Observação do produto</FieldLabel>
+                  <textarea
+                    id={`${nameId}-obs-linha-${line.key}`}
+                    name="line_note"
+                    rows={2}
+                    maxLength={1000}
+                    value={line.note}
+                    onChange={(event) => updateLine(line.key, { note: event.target.value })}
+                    readOnly={sealed}
+                    placeholder="Opcional. Só deste produto."
+                    className="field"
+                  />
+                </FieldStack>
                 {lineFiles.length > 0 ? <DownloadFiles files={lineFiles} /> : null}
               </li>
             )
@@ -679,6 +696,7 @@ export function OrderForm({
                   productId: "",
                   quantity: "1",
                   price: "",
+                  note: "",
                   locked: false,
                   fromShelf: false,
                   productName: "",

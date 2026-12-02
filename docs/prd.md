@@ -55,6 +55,8 @@ No confirmado, linha que ainda não foi enviada e não saiu da prateleira pode t
 
 Há um desconto só, em reais ou em porcentagem. A porcentagem incide sobre a soma das linhas já ajustadas e vira centavos uma vez. Pode zerar o total e não pode ultrapassá-lo. O pedido herda o desconto do orçamento.
 
+O pedido tem uma observação opcional, e cada linha tem a sua. As duas seguem editáveis até a entrega, mesmo quando produto e quantidade já travaram. Passam de 1000 caracteres e não gravam.
+
 A linha sai da prateleira só se o saldo cobre a quantidade inteira. O saldo cai na hora e a linha fica atendida pelo estoque.
 
 O pedido fica pronto quando toda linha está pronta ou atendida pelo estoque. Entregue é uma ação sua, não mexe no estoque e fecha o pedido: sem mudar preço, sem cancelar.
@@ -87,7 +89,7 @@ Aluguel, luz da loja, internet, manutenção e marketing são gastos avulsos: va
 
 ## Painel
 
-Período: mês. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos. Lucro bruto é vendido menos o custo de produzir as peças vendidas (material, energia, depreciação, embalagem, manipulação e falha da memória do produto). A margem média é esse lucro sobre o vendido.
+Período: 1, 3 ou 6 meses corridos, terminando no mês escolhido. O de 1 mês mostra um ponto por dia. Os de 3 e 6 meses somam um ponto por mês. A variação compara com o período anterior do mesmo tamanho. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos. Lucro bruto é vendido menos o custo de produzir as peças vendidas (material, energia, depreciação, embalagem, manipulação e falha da memória do produto). A margem média é esse lucro sobre o vendido.
 
 Também aparecem a fila, o alerta de sem pagamento, o custo desatualizado, os aniversariantes e os mínimos de insumo e de prateleira.
 

@@ -34,7 +34,9 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
+  panelMonthlySeries,
   panelPreviousCalendarMonth,
+  panelSpanWindow,
   panelRecentOrderChip,
   panelWindow,
   periodExpenseBuckets,
@@ -866,6 +868,7 @@ Deno.test("linha ainda não enviada e não tirada da prateleira pode mudar ou sa
       staleCost: false,
       sentToQueue: false,
       takenFromShelf: false,
+      note: "",
     },
   ])
   assertEquals(changed.order.totalCents, 2_000)
@@ -930,6 +933,59 @@ Deno.test("linha enviada ou tirada da prateleira não muda produto, quantidade n
     existing: [{ ...existing[0], sentToQueue: false, takenFromShelf: true }],
   })
   assertEquals(daPrateleira.ok, false)
+})
+
+Deno.test("a observação do pedido e da linha fica no pedido, e a linha travada ainda muda a observação", () => {
+  const saved = draftOrder({
+    customerId: "cliente-1",
+    note: "  Entregar na portaria  ",
+    lines: [{
+      id: "linha-1",
+      productId: "suporte",
+      quantity: 2,
+      unitPriceCents: 400,
+      staleCost: false,
+      note: "  Sem o suporte da câmera  ",
+    }],
+    reaisCents: 0,
+    basisPoints: null,
+    existing: [{
+      id: "linha-1",
+      productId: "suporte",
+      quantity: 2,
+      unitPriceCents: 333,
+      sentToQueue: true,
+      takenFromShelf: false,
+    }],
+  })
+  if (!saved.ok) throw new Error(saved.message)
+  assertEquals(saved.order.note, "Entregar na portaria")
+  assertEquals(saved.order.lines[0].note, "Sem o suporte da câmera")
+  assertEquals(saved.order.lines[0].quantity, 2)
+
+  const long = "a".repeat(1001)
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      note: long,
+      lines: [{ id: null, productId: "suporte", quantity: 1, unitPriceCents: 1, staleCost: false }],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+    }),
+    { ok: false, message: "A observação pode ter no máximo 1000 caracteres." },
+  )
+  assertEquals(
+    draftOrder({
+      customerId: "cliente-1",
+      note: "",
+      lines: [{ id: null, productId: "suporte", quantity: 1, unitPriceCents: 1, staleCost: false, note: long }],
+      reaisCents: 0,
+      basisPoints: null,
+      existing: [],
+    }),
+    { ok: false, message: "A observação pode ter no máximo 1000 caracteres." },
+  )
 })
 
 Deno.test("produto com custo desatualizado entra no pedido", () => {
@@ -1758,6 +1814,62 @@ Deno.test("a variação some quando o mês anterior é zero", () => {
 Deno.test("o mês anterior do calendário volta um mês", () => {
   assertEquals(panelPreviousCalendarMonth("2026-11"), "2026-10")
   assertEquals(panelPreviousCalendarMonth("2026-01"), "2025-12")
+})
+
+Deno.test("1, 3 e 6 meses correm até o mês escolhido e o ponto mensal soma o cartão", () => {
+  assertEquals(panelSpanWindow("2026-11", 1), {
+    start: "2026-11-01",
+    end: "2026-11-30",
+    months: ["2026-11"],
+  })
+  assertEquals(panelSpanWindow("2026-11", 3), {
+    start: "2026-09-01",
+    end: "2026-11-30",
+    months: ["2026-09", "2026-10", "2026-11"],
+  })
+  assertEquals(panelSpanWindow("2026-02", 6), {
+    start: "2025-09-01",
+    end: "2026-02-28",
+    months: ["2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02"],
+  })
+  assertEquals(panelSpanWindow("2028-02", 1).end, "2028-02-29")
+
+  const books = {
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-10-20", totalCents: 9000, paidCents: 3000, costCents: 4000 },
+      { status: "confirmed", confirmedOn: "2026-11-10", totalCents: 15000, paidCents: 6000, costCents: 6000 },
+      { status: "ready", confirmedOn: "2026-09-02", totalCents: 2000, paidCents: 2000, costCents: 500 },
+    ],
+    payments: [
+      { on: "2026-10-20", amountCents: 4500 },
+      { on: "2026-11-10", amountCents: 6000 },
+    ],
+    filamentPurchases: [{ on: "2026-10-31", amountCents: 9999 }],
+    supplyPurchases: [{ on: "2026-11-30", amountCents: 3500 }],
+    looseExpenses: [{ on: "2026-09-15", amountCents: 1000 }],
+  }
+  const window = panelSpanWindow("2026-11", 3)
+  const span = panelFigures({ ...books, start: window.start, end: window.end })
+  const series = panelMonthlySeries(books, window.months)
+  const previous = panelSpanWindow(panelPreviousCalendarMonth(window.months[0] ?? "2026-11"), 3)
+
+  assertEquals(series.map((point) => point.on), ["2026-09-01", "2026-10-01", "2026-11-01"])
+  assertEquals(series[0]?.soldCents, 2000)
+  assertEquals(series[1]?.soldCents, 9000)
+  assertEquals(series[2]?.soldCents, 15000)
+  assertEquals(
+    series.reduce((sum, point) => sum + point.soldCents, 0),
+    span.soldCents,
+  )
+  assertEquals(
+    series.reduce((sum, point) => sum + point.spentCents, 0),
+    span.spentCents,
+  )
+  assertEquals(previous, {
+    start: "2026-06-01",
+    end: "2026-08-31",
+    months: ["2026-06", "2026-07", "2026-08"],
+  })
 })
 
 Deno.test("o chip de pedido recente deriva pagamento e produção", () => {

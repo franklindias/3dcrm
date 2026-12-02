@@ -256,7 +256,7 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
 
       {detail.part === "itens" ? (
         <OrderForm
-          key={`${order.id}:${order.status}:${order.totalCents}:${order.promisedOn ?? ""}`}
+          key={`${order.id}:${order.status}:${order.totalCents}:${order.promisedOn ?? ""}:${order.note}:${order.lines.map((line) => `${line.id}:${line.quantity}:${line.note}`).join("|")}`}
           orderId={order.id}
           customers={[]}
           products={products.products}
@@ -267,6 +267,7 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
             productId: String(line.productId),
             quantity: String(line.quantity),
             price: centsToReaisInput(line.unitPriceCents),
+            note: line.note,
             locked: line.sentToQueue || line.takenFromShelf || line.canceled,
             fromShelf: line.takenFromShelf,
             productName: line.productName,
@@ -279,6 +280,7 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
           filesByProduct={files.links}
           discountKind={order.discountKind}
           discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
+          note={order.note}
           promisedOn={order.promisedOn ?? ""}
           confirmable={order.status === "draft"}
           receivedCents={order.receivedCents}
@@ -347,8 +349,11 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
         </PanelSection>
       ) : null}
 
-      {detail.part === "producao" ? (
+          {detail.part === "producao" ? (
         <div className="flex flex-col gap-8">
+          {order.note ? (
+            <p className="text-sm text-ink">{order.note}</p>
+          ) : null}
           <PanelSection
             title="Linhas"
             titleId="producao-titulo"
@@ -373,6 +378,7 @@ async function renderOrderDrawer(orderId: string, panelHref: OrderPanelHref, par
                   >
                     <div className="min-w-0 flex flex-col gap-1">
                       <p className="text-sm text-ink">{line.productName}</p>
+                      {line.note ? <p className="text-[13px] text-ink">{line.note}</p> : null}
                       <p className="font-mono text-[13px] tabular-nums text-muted">
                         {line.quantity} un.
                         {line.availability === "for_sale" ? (

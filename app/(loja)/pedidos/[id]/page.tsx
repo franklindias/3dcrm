@@ -228,6 +228,7 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
                 productId: String(line.productId),
                 quantity: String(line.quantity),
                 price: centsToReaisInput(line.unitPriceCents),
+                note: line.note,
                 locked: line.sentToQueue || line.takenFromShelf || line.canceled,
                 fromShelf: line.takenFromShelf,
                 productName: line.productName,
@@ -240,6 +241,7 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
               filesByProduct={files.links}
               discountKind={order.discountKind}
               discountValue={discountToInput(order.discountKind, order.reaisCents, order.basisPoints)}
+              note={order.note}
               promisedOn={order.promisedOn ?? ""}
               confirmable={order.status === "draft"}
               receivedCents={order.receivedCents}
@@ -310,6 +312,7 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
 
           {detail.part === "producao" ? (
             <div className="flex max-w-[40rem] flex-col gap-8">
+              {order.note ? <p className="text-sm text-ink">{order.note}</p> : null}
               <section aria-labelledby="producao-titulo">
                 <h2 id="producao-titulo" className="text-base text-ink">
                   Produção
@@ -327,18 +330,21 @@ async function renderPage(id: string, raw: ReturnType<typeof useRouteSearch>) {
                       && !line.canceled
                     return (
                       <li key={line.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm">
-                        <span className="text-ink">
-                          {line.productName}
-                          <span className="ms-2 font-mono tabular-nums text-muted">{line.quantity}</span>
-                          {line.availability === "for_sale" ? (
-                            <span className="ms-2 text-muted">
-                            Na prateleira{" "}
-                            <span className="font-mono tabular-nums text-ink">
-                              {line.shelfQuantity.toLocaleString("pt-BR")}
-                            </span>
-                            </span>
-                          ) : null}
-                        </span>
+                        <div className="min-w-0 text-ink">
+                          <p>
+                            {line.productName}
+                            <span className="ms-2 font-mono tabular-nums text-muted">{line.quantity}</span>
+                            {line.availability === "for_sale" ? (
+                              <span className="ms-2 text-muted">
+                                Na prateleira{" "}
+                                <span className="font-mono tabular-nums text-ink">
+                                  {line.shelfQuantity.toLocaleString("pt-BR")}
+                                </span>
+                              </span>
+                            ) : null}
+                          </p>
+                          {line.note ? <p className="mt-1 text-[13px] text-muted">{line.note}</p> : null}
+                        </div>
                         {canTake ? (
                           <ShelfTakeButton orderId={order.id} lineId={line.id} />
                         ) : line.canceled ? (

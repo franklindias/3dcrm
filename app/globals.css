@@ -177,6 +177,13 @@ html:not(.dark) .when-dark {
   font-size: 16px;
 }
 
+textarea.field {
+  height: auto;
+  min-height: 5.5rem;
+  padding: 10px 12px;
+  resize: vertical;
+}
+
 .field--leading-icon {
   padding-inline-start: 2.25rem;
   padding-inline-end: 0.5rem;

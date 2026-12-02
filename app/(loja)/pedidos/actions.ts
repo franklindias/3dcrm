@@ -2,7 +2,7 @@ import { clientAction } from "@/lib/nav"
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { prepareCustomer, promisedDeliveryDate, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
+import { orderNote, prepareCustomer, promisedDeliveryDate, type BirthdayDraft } from "@/supabase/functions/_shared/domain"
 import { createClient } from "@/lib/supabase/server"
 import { parsePercentToBasisPoints, parseReaisToCents, parseSignedReaisToCents } from "@/lib/money"
 
@@ -14,6 +14,7 @@ type OrderItemPayload = {
   quantity: number
   unitPriceCents: number
   staleCost: boolean
+  note: string
 }
 
 async function requireSession() {
@@ -93,7 +94,13 @@ function readLines(formData: FormData): OrderItemPayload[] | { error: string } {
   const products = formData.getAll("line_product").map((value) => String(value).trim())
   const quantities = formData.getAll("line_quantity").map((value) => String(value))
   const prices = formData.getAll("line_price").map((value) => String(value))
-  if (products.length === 0 || products.length !== quantities.length || products.length !== prices.length) {
+  const notes = formData.getAll("line_note").map((value) => String(value))
+  if (
+    products.length === 0
+    || products.length !== quantities.length
+    || products.length !== prices.length
+    || products.length !== notes.length
+  ) {
     return { error: "Inclua ao menos uma linha." }
   }
 
@@ -105,6 +112,8 @@ function readLines(formData: FormData): OrderItemPayload[] | { error: string } {
     if (!Number.isInteger(productId) || productId <= 0) return { error: "Escolha um produto da loja." }
     if (quantity == null) return { error: "Informe a quantidade da linha." }
     if (unitPriceCents == null) return { error: "Informe o preço da linha. Exemplo: 3,33." }
+    const noted = orderNote(notes[index] ?? "")
+    if (!noted.ok) return { error: noted.message }
     const idRaw = ids[index] ?? ""
     const id = idRaw ? Number(idRaw) : null
     if (idRaw && (!Number.isInteger(id) || (id ?? 0) <= 0)) return { error: "Não foi possível salvar o pedido." }
@@ -114,6 +123,7 @@ function readLines(formData: FormData): OrderItemPayload[] | { error: string } {
       quantity,
       unitPriceCents,
       staleCost: String(formData.getAll("line_stale")[index] ?? "") === "true",
+      note: noted.note,
     })
   }
   return lines
@@ -178,6 +188,8 @@ export const saveOrder = clientAction(async function saveOrder(_state: OrderForm
 
   const promised = promisedDeliveryDate(String(formData.get("promised_on") ?? ""))
   if (!promised.ok) return { error: promised.message }
+  const noted = orderNote(String(formData.get("note") ?? ""))
+  if (!noted.ok) return { error: noted.message }
 
   const { supabase, accessToken } = await requireSession()
   const headers = { Authorization: `Bearer ${accessToken}` }
@@ -188,6 +200,7 @@ export const saveOrder = clientAction(async function saveOrder(_state: OrderForm
       customerId,
       customer,
       lines,
+      note: noted.note,
       reaisCents,
       basisPoints,
       promisedOn: promised.date,

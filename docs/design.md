@@ -83,7 +83,7 @@ A sidebar inteira fica visível para o único usuário.
 
 ## Páginas
 
-**Painel.** Uma grelha assimétrica, cartões com `1px solid #EAEAEA`, raio 8 px, padding 24 px. Os números grandes são vendido, recebido, a receber, gastos e lucro bruto do período. No lucro bruto, a margem média fica em texto secundário sob o valor. Abaixo, a fila de hoje, aniversariantes e os mínimos de insumo e de prateleira. Sem gráfico decorativo. O mês troca esses números.
+**Painel.** Uma grelha assimétrica, cartões com `1px solid #EAEAEA`, raio 8 px, padding 24 px. Os números grandes são vendido, recebido, a receber, gastos e lucro bruto do período. No lucro bruto, a margem média fica em texto secundário sob o valor. Abaixo, a fila de hoje, aniversariantes e os mínimos de insumo e de prateleira. Sem gráfico decorativo. O período troca esses números: 1, 3 ou 6 meses, terminando no mês escolhido.
 
 **Listas** (produtos, pedidos, orçamentos, produção, estoque, clientes, gastos). Toda lista segue o mesmo contrato. A consulta leva busca, filtros, ordem e página. A resposta leva as linhas da página, o total e os filtros ativos. O tamanho da página é 20 (`LIST_PAGE_SIZE` em `lib/list.ts`). Busca em branco não remove linhas. A página, a aba e os filtros ficam no endereço.
 

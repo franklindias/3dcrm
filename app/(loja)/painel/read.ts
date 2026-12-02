@@ -8,7 +8,9 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
+  panelMonthlySeries,
   panelPreviousCalendarMonth,
+  panelSpanWindow,
   panelRecentOrderChip,
   periodExpenseBuckets,
   priceOrder,
@@ -19,6 +21,7 @@ import {
   type PanelDailyPoint,
   type PanelFigures,
   type PanelRecentOrderChipKind,
+  type PanelSpan,
 } from "@/supabase/functions/_shared/domain"
 import { productionCostCents } from "@/supabase/functions/_shared/pricing"
 
@@ -120,6 +123,12 @@ export function monthFromQuery(value: string | string[] | undefined, now = new D
   return panelCalendarMonthFromInstant(now)
 }
 
+export function spanFromQuery(value: string | string[] | undefined): PanelSpan {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (raw === "3" || raw === "6") return Number(raw) as PanelSpan
+  return 1
+}
+
 export type PanelFigureChanges = Record<keyof PanelFigures, number | null>
 
 export type PanelQueueItem = {
@@ -147,6 +156,8 @@ export type PanelRecentOrder = {
 
 export type PanelSnapshot = {
   month: string
+  span: PanelSpan
+  seriesGrain: "day" | "month"
   figures: PanelFigures
   changes: PanelFigureChanges
   grossMarginPercent: number | null
@@ -215,12 +226,15 @@ function isOrderStatus(value: string): value is OrderStatus {
   return value === "draft" || value === "confirmed" || value === "ready" || value === "delivered" || value === "canceled"
 }
 
-export async function readPanel(month: string): Promise<PanelSnapshot> {
+export async function readPanel(month: string, span: PanelSpan = 1): Promise<PanelSnapshot> {
   const now = new Date()
-  const { start, end } = panelCalendarMonth(month)
+  const window = panelSpanWindow(month, span)
+  const { start, end } = window
   const supabase = await createClient()
   const failed: PanelSnapshot = {
     month,
+    span,
+    seriesGrain: span === 1 ? "day" : "month",
     figures: emptyFigures,
     changes: emptyChanges,
     grossMarginPercent: null,
@@ -399,8 +413,11 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
 
   const books = { orders, payments, filamentPurchases, supplyPurchases, looseExpenses }
   const figures = panelFigures({ ...books, start, end })
-  const dailySeries = panelDailySeries(books, start, end)
-  const previousWindow = panelCalendarMonth(panelPreviousCalendarMonth(month))
+  const dailySeries = span === 1
+    ? panelDailySeries(books, start, end)
+    : panelMonthlySeries(books, window.months)
+  const previousEnd = panelPreviousCalendarMonth(window.months[0] ?? month)
+  const previousWindow = panelSpanWindow(previousEnd, span)
   const previousFigures = panelFigures({ ...books, start: previousWindow.start, end: previousWindow.end })
   const changes: PanelFigureChanges = {
     soldCents: panelFigureChangePercent(figures.soldCents, previousFigures.soldCents),
@@ -472,6 +489,8 @@ export async function readPanel(month: string): Promise<PanelSnapshot> {
 
   return {
     month,
+    span,
+    seriesGrain: span === 1 ? "day" : "month",
     figures,
     changes,
     grossMarginPercent: panelGrossMarginPercent(figures.soldCents, figures.grossProfitCents),

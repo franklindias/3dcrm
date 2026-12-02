@@ -19,15 +19,42 @@ function dayLabel(on: string): string {
   return String(Number(day))
 }
 
-export function FinancialChart({ points }: { points: readonly PanelDailyPoint[] }) {
+function monthLabel(on: string): string {
+  const [year, month] = on.split("-").map(Number)
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)))
+  const clean = formatted.replace(".", "")
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
+function monthTitle(on: string): string {
+  const [year, month] = on.split("-").map(Number)
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)))
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1)
+}
+
+export function FinancialChart({
+  points,
+  grain = "day",
+}: {
+  points: readonly PanelDailyPoint[]
+  grain?: "day" | "month"
+}) {
   const data = useMemo(
     () =>
       points.map((point) => ({
-        day: dayLabel(point.on),
+        day: grain === "month" ? monthLabel(point.on) : dayLabel(point.on),
+        title: grain === "month" ? monthTitle(point.on) : `Dia ${dayLabel(point.on)}`,
         soldCents: point.soldCents,
         spentCents: point.spentCents,
       })),
-    [points],
+    [points, grain],
   )
 
   return (
@@ -40,7 +67,7 @@ export function FinancialChart({ points }: { points: readonly PanelDailyPoint[] 
             tick={{ fill: "var(--muted)", fontSize: 12 }}
             axisLine={{ stroke: "var(--line)" }}
             tickLine={false}
-            interval="preserveStartEnd"
+            interval={grain === "month" ? 0 : "preserveStartEnd"}
           />
           <YAxis
             tick={{ fill: "var(--muted)", fontSize: 12 }}
@@ -54,7 +81,10 @@ export function FinancialChart({ points }: { points: readonly PanelDailyPoint[] 
               formatCents(value),
               name === "soldCents" ? "Vendido" : "Gastos",
             ]}
-            labelFormatter={(label) => `Dia ${label}`}
+            labelFormatter={(_label, payload) => {
+              const title = payload?.[0]?.payload?.title
+              return typeof title === "string" ? title : String(_label)
+            }}
             contentStyle={{
               background: "var(--surface)",
               border: "1px solid var(--line)",

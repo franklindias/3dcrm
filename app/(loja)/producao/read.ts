@@ -26,6 +26,8 @@ export type PendingLine = {
   productName: string
   quantity: number
   unitPriceCents: number
+  note: string
+  orderNote: string
   printMinutes: number
   promisedOn: string | null
   unpaidAlert: string | null
@@ -49,6 +51,8 @@ export type QueueLine = {
   customerName: string | null
   productName: string
   quantity: number
+  note: string
+  orderNote: string
   unitPriceCents: number | null
   status: ProductionStatus
   printMinutes: number
@@ -120,6 +124,7 @@ type ItemRow = {
   product_id: number | string
   quantity: number | string
   unit_price_cents: number | string
+  note: string | null
   sent_to_queue: boolean
   taken_from_shelf: boolean
   production_status: ProductionStatus | null
@@ -131,6 +136,7 @@ type OrderRow = {
   id: number | string
   customer_id: number | string
   promised_on: string | null
+  note: string | null
   customers: unknown
 }
 
@@ -152,7 +158,7 @@ export async function readProduction(): Promise<{
   const supabase = await createClient()
   const { data: orders, error: orderError } = await supabase
     .from("orders")
-    .select("id, customer_id, promised_on, customers(name)")
+    .select("id, customer_id, promised_on, note, customers(name)")
     .eq("status", "confirmed")
 
   if (orderError) return failedRead
@@ -171,7 +177,7 @@ export async function readProduction(): Promise<{
       ? Promise.resolve({ data: [], error: null })
       : supabase
         .from("order_items")
-        .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, printer_id, canceled")
+        .select("id, order_id, product_id, quantity, unit_price_cents, note, sent_to_queue, taken_from_shelf, production_status, printer_id, canceled")
         .in("order_id", orderIds)
         .order("id", { ascending: true }),
     supabase
@@ -271,12 +277,14 @@ export async function readProduction(): Promise<{
 
   const customerByOrder = new Map<number, string>()
   const promisedByOrder = new Map<number, string | null>()
+  const noteByOrder = new Map<number, string>()
   for (const order of orderRows) {
     const id = asInt(order.id)
     if (id == null) continue
     customerByOrder.set(id, embeddedName(order.customers) || "Cliente")
     const promised = /^(\d{4}-\d{2}-\d{2})/.exec(order.promised_on ?? "")
     promisedByOrder.set(id, promised ? promised[1] : null)
+    noteByOrder.set(id, order.note?.trim() ?? "")
   }
   const productName = new Map<number, string>()
   const minutesByProduct = new Map<number, number>()
@@ -400,6 +408,8 @@ export async function readProduction(): Promise<{
     const name = productName.get(productId) ?? "Peça"
     const printMinutes = Math.max(0, (minutesByProduct.get(productId) ?? 0) * quantity)
     const promisedOn = promisedByOrder.get(orderId) ?? null
+    const lineNote = row.note?.trim() ?? ""
+    const orderNote = noteByOrder.get(orderId) ?? ""
     if (!row.sent_to_queue && !row.taken_from_shelf) {
       pending.push({
         id,
@@ -407,6 +417,8 @@ export async function readProduction(): Promise<{
         customerName,
         productName: name,
         quantity,
+        note: lineNote,
+        orderNote,
         unitPriceCents,
         printMinutes,
         promisedOn,
@@ -437,6 +449,8 @@ export async function readProduction(): Promise<{
       customerName,
       productName: name,
       quantity,
+      note: lineNote,
+      orderNote,
       unitPriceCents,
       status: row.production_status,
       printMinutes,
@@ -471,6 +485,8 @@ export async function readProduction(): Promise<{
       customerName: null,
       productName: productName.get(productId) ?? "Peça",
       quantity,
+      note: "",
+      orderNote: "",
       unitPriceCents: null,
       status: row.production_status,
       printMinutes: Math.max(0, (minutesByProduct.get(productId) ?? 0) * quantity),

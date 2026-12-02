@@ -69,6 +69,7 @@ const knownErrors = [
   "Essa linha já foi cancelada.",
   "Esse pedido já foi cancelado.",
   "Não foi possível cancelar a linha.",
+  "A observação pode ter no máximo 1000 caracteres.",
 ]
 
 const lineSchema = z.object({
@@ -77,6 +78,7 @@ const lineSchema = z.object({
   quantity: z.number().int().positive(),
   unitPriceCents: z.number().int().nonnegative(),
   staleCost: z.boolean(),
+  note: z.string(),
 })
 
 const customerSchema = z.object({
@@ -110,6 +112,7 @@ const requestBody = z.union([
     customerId: z.number().int().positive().nullable(),
     customer: customerSchema,
     lines: z.array(lineSchema).min(1).max(40),
+    note: z.string(),
     reaisCents: z.number().int().nonnegative().nullable(),
     basisPoints: z.number().int().nonnegative().nullable(),
     promisedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
@@ -169,6 +172,7 @@ type LineRow = {
   taken_from_shelf: boolean
   production_status: "waiting" | "printing" | "ready" | null
   canceled: boolean
+  note: string | null
 }
 
 type PaymentRow = {
@@ -227,6 +231,7 @@ function lineInput(row: LineRow): OrderItemInput {
     quantity: asInt(row.quantity, "Informe a quantidade da linha."),
     unitPriceCents: asInt(row.unit_price_cents, "Informe o preço da linha."),
     staleCost: false,
+    note: row.note ?? "",
   }
 }
 
@@ -257,7 +262,7 @@ async function loadOrder(
 
   const { data: lines, error: lineError } = await supabase
     .from("order_items")
-    .select("id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled")
+    .select("id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled, note")
     .eq("order_id", orderId)
     .order("position", { ascending: true })
 
@@ -310,6 +315,7 @@ function persistedLines(lines: readonly OrderItemInput[]) {
     productId: asInt(line.productId, "Escolha um produto da loja."),
     quantity: line.quantity,
     unitPriceCents: line.unitPriceCents,
+    note: line.note ?? "",
   }))
 }
 
@@ -375,7 +381,9 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
       quantity: line.quantity,
       unitPriceCents: line.unitPriceCents,
       staleCost: line.staleCost,
+      note: line.note,
     })),
+    note: command.note,
     reaisCents: command.reaisCents,
     basisPoints: command.basisPoints,
     existing,
@@ -401,6 +409,7 @@ async function save(supabase: SupabaseClient, command: SaveCommand): Promise<Res
     p_discount_kind: discount.kind,
     p_discount_cents: discount.kind === "reais" ? discount.cents : null,
     p_discount_bps: discount.kind === "percent" ? discount.basisPoints : null,
+    p_note: decision.order.note,
     p_lines: persistedLines(decision.order.lines),
   })
 

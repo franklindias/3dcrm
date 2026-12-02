@@ -92,7 +92,7 @@ Sinônimos fora do glossário: cotação, estimativa, simulação.
 
 ## Pedido
 
-Venda com cliente, uma ou mais linhas, um desconto e a data prevista de entrega. A data é um dia, pode ficar vazia e para na entrega. Nasce rascunho. Qualquer status recebe pagamento. Confirmado recebe fila e prateleira. Entregue fecha preço, linhas e cancelamento; devolução continua sendo pagamento negativo.
+Venda com cliente, uma ou mais linhas, um desconto, a data prevista de entrega e uma observação. A data é um dia, pode ficar vazia e para na entrega. A observação é opcional e também para na entrega. Nasce rascunho. Qualquer status recebe pagamento. Confirmado recebe fila e prateleira. Entregue fecha preço, linhas e cancelamento; devolução continua sendo pagamento negativo.
 
 No código: `Order`.
 
@@ -100,7 +100,7 @@ Sinônimos fora do glossário: OS, venda solta, deal.
 
 ## Linha
 
-Um produto dentro do pedido, com quantidade e preço cobrado. A quantidade inteira tem um estado só: aguardando, produzindo, manipulação, pronto, ou atendida pelo estoque.
+Um produto dentro do pedido, com quantidade, preço cobrado e uma observação própria. A observação da linha não substitui a do pedido. A quantidade inteira tem um estado só: aguardando, produzindo, manipulação, pronto, ou atendida pelo estoque.
 
 No código: `OrderItem`.
 

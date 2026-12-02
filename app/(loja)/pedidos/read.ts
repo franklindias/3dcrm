@@ -25,6 +25,7 @@ export type OrderItemView = {
   productName: string
   quantity: number
   unitPriceCents: number
+  note: string
   sentToQueue: boolean
   takenFromShelf: boolean
   availability: "for_sale" | "made_to_order"
@@ -53,6 +54,7 @@ export type OrderView = {
   totalCents: number
   confirmedAt: string | null
   promisedOn: string | null
+  note: string
   payments: PaymentView[]
   receivedCents: number
   balanceCents: number
@@ -168,6 +170,7 @@ type OrderRow = {
   discount_cents: number | string | null
   discount_bps: number | string | null
   promised_on: string | null
+  note: string | null
   customers: unknown
 }
 
@@ -177,6 +180,7 @@ type LineRow = {
   product_id: number | string
   quantity: number | string
   unit_price_cents: number | string
+  note: string | null
   sent_to_queue: boolean
   taken_from_shelf: boolean
   production_status: "waiting" | "printing" | "ready" | null
@@ -231,6 +235,7 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
       productName: kept.productName,
       quantity: Number(line.quantity),
       unitPriceCents: kept.unitPriceCents,
+      note: typeof line.note === "string" ? line.note : "",
       sentToQueue: line.sent_to_queue,
       takenFromShelf: line.taken_from_shelf,
       availability: facts.availability,
@@ -260,6 +265,7 @@ function toOrder(row: OrderRow, lines: LineRow[]): OrderView | null {
     totalCents: priced.totalCents,
     confirmedAt: confirmedOn(row.confirmed_at),
     promisedOn: dateOnly(row.promised_on),
+    note: typeof row.note === "string" ? row.note : "",
     payments: [],
     receivedCents: 0,
     balanceCents: priced.totalCents,
@@ -271,7 +277,7 @@ async function loadLines(orderIds: number[]): Promise<{ lines: LineRow[]; error:
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("order_items")
-    .select("id, order_id, product_id, quantity, unit_price_cents, sent_to_queue, taken_from_shelf, production_status, canceled, position, product_name, products(name, availability, shelf_stock(quantity))")
+    .select("id, order_id, product_id, quantity, unit_price_cents, note, sent_to_queue, taken_from_shelf, production_status, canceled, position, product_name, products(name, availability, shelf_stock(quantity))")
     .in("order_id", orderIds)
     .order("position", { ascending: true })
 
@@ -283,7 +289,7 @@ export async function readOrders(): Promise<{ orders: OrderListItem[]; error: st
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("orders")
-    .select("id, status, confirmed_at, promised_on, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .select("id, status, confirmed_at, promised_on, note, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
 
@@ -358,7 +364,7 @@ export async function readOrder(id: string): Promise<{ order: OrderView | null; 
   const supabase = await createClient()
   const { data, error } = await supabase
     .from("orders")
-    .select("id, status, confirmed_at, promised_on, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
+    .select("id, status, confirmed_at, promised_on, note, customer_id, discount_kind, discount_cents, discount_bps, customers(name)")
     .eq("id", Number(id))
     .maybeSingle()
 

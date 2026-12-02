@@ -279,6 +279,8 @@ type WorkLine = {
   customerName: string | null
   productName: string
   quantity: number
+  note: string
+  orderNote: string
   printMinutes: number
   promisedOn: string | null
   urgency: PrintUrgency
@@ -463,6 +465,9 @@ export function ProductionBoard({
                       />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium leading-5">{group.heading}</p>
+                        {group.lines[0]?.orderNote ? (
+                          <p className="mt-1 text-[12px] leading-4 text-ink">{group.lines[0].orderNote}</p>
+                        ) : null}
                         {group.customerName || unpaid ? (
                           <p className="truncate text-[12px] leading-4">
                             {group.customerName ? <span className="text-muted">{group.customerName}</span> : null}
@@ -489,6 +494,7 @@ export function ProductionBoard({
                             />
                             <span className="min-w-0 flex-1">
                               <span className="block text-sm leading-5">{line.productName}</span>
+                              {line.note ? <span className="mt-0.5 block text-[12px] leading-4 text-muted">{line.note}</span> : null}
                             </span>
                             <span className="shrink-0 text-end font-mono text-[13px] tabular-nums leading-5">
                               <span className="block">{line.quantity} un</span>
@@ -540,6 +546,7 @@ export function ProductionBoard({
                   <article className="job-ticket" data-urgency={line.urgency}>
                     <div className="px-3 py-3">
                       <p className="text-sm font-medium leading-snug">{line.productName}</p>
+                      {line.queueLine?.note ? <p className="mt-1 text-[12px] leading-4 text-muted">{line.queueLine.note}</p> : null}
                       <dl className="mt-3 grid grid-cols-2 gap-3">
                         <Spec label="Quantidade" value={`${line.quantity} un`} />
                         <Spec label="Tempo" value={formatPrintMinutes(line.printMinutes)} />
@@ -587,6 +594,8 @@ function workToPrint(pending: PendingLine[], lines: QueueLine[], ordersOnly: boo
       customerName: line.customerName,
       productName: line.productName,
       quantity: line.quantity,
+      note: line.note,
+      orderNote: line.orderNote,
       printMinutes: line.printMinutes,
       promisedOn: line.promisedOn,
       urgency: printUrgency(line.promisedOn),
@@ -603,6 +612,8 @@ function workToPrint(pending: PendingLine[], lines: QueueLine[], ordersOnly: boo
     customerName: line.customerName,
     productName: line.productName,
     quantity: line.quantity,
+    note: line.note,
+    orderNote: line.orderNote,
     printMinutes: line.printMinutes,
     promisedOn: line.promisedOn,
     urgency: printUrgency(line.promisedOn),
@@ -708,6 +719,8 @@ function MachineCard({ line, route }: { line: QueueLine; route: ProductionRouteP
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[15px] font-medium leading-snug tracking-tight">{line.productName}</p>
+              {line.note ? <p className="mt-1 text-[13px] leading-5 text-ink">{line.note}</p> : null}
+              {line.orderNote ? <p className="mt-1 text-[12px] leading-4 text-muted">{line.orderNote}</p> : null}
               <p className="mt-0.5 truncate text-[13px] text-muted">
                 {origin}
                 {line.customerName ? ` · ${line.customerName}` : ""}
