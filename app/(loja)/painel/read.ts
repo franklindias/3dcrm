@@ -8,9 +8,9 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
-  panelMonthlySeries,
   panelPreviousCalendarMonth,
   panelSpanWindow,
+  panelWeeklySeries,
   panelRecentOrderChip,
   periodExpenseBuckets,
   priceOrder,
@@ -157,7 +157,7 @@ export type PanelRecentOrder = {
 export type PanelSnapshot = {
   month: string
   span: PanelSpan
-  seriesGrain: "day" | "month"
+  seriesGrain: "day" | "week"
   figures: PanelFigures
   changes: PanelFigureChanges
   grossMarginPercent: number | null
@@ -234,7 +234,7 @@ export async function readPanel(month: string, span: PanelSpan = 1): Promise<Pan
   const failed: PanelSnapshot = {
     month,
     span,
-    seriesGrain: span === 1 ? "day" : "month",
+    seriesGrain: span === 1 ? "day" : "week",
     figures: emptyFigures,
     changes: emptyChanges,
     grossMarginPercent: null,
@@ -415,7 +415,7 @@ export async function readPanel(month: string, span: PanelSpan = 1): Promise<Pan
   const figures = panelFigures({ ...books, start, end })
   const dailySeries = span === 1
     ? panelDailySeries(books, start, end)
-    : panelMonthlySeries(books, window.months)
+    : panelWeeklySeries(books, start, end)
   const previousEnd = panelPreviousCalendarMonth(window.months[0] ?? month)
   const previousWindow = panelSpanWindow(previousEnd, span)
   const previousFigures = panelFigures({ ...books, start: previousWindow.start, end: previousWindow.end })
@@ -490,7 +490,7 @@ export async function readPanel(month: string, span: PanelSpan = 1): Promise<Pan
   return {
     month,
     span,
-    seriesGrain: span === 1 ? "day" : "month",
+    seriesGrain: span === 1 ? "day" : "week",
     figures,
     changes,
     grossMarginPercent: panelGrossMarginPercent(figures.soldCents, figures.grossProfitCents),

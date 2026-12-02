@@ -34,9 +34,9 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
-  panelMonthlySeries,
   panelPreviousCalendarMonth,
   panelSpanWindow,
+  panelWeeklySeries,
   panelRecentOrderChip,
   panelWindow,
   periodExpenseBuckets,
@@ -1816,7 +1816,7 @@ Deno.test("o mês anterior do calendário volta um mês", () => {
   assertEquals(panelPreviousCalendarMonth("2026-01"), "2025-12")
 })
 
-Deno.test("1, 3 e 6 meses correm até o mês escolhido e o ponto mensal soma o cartão", () => {
+Deno.test("1, 3 e 6 meses correm até o mês escolhido e a semana soma o cartão", () => {
   assertEquals(panelSpanWindow("2026-11", 1), {
     start: "2026-11-01",
     end: "2026-11-30",
@@ -1850,13 +1850,22 @@ Deno.test("1, 3 e 6 meses correm até o mês escolhido e o ponto mensal soma o c
   }
   const window = panelSpanWindow("2026-11", 3)
   const span = panelFigures({ ...books, start: window.start, end: window.end })
-  const series = panelMonthlySeries(books, window.months)
+  const series = panelWeeklySeries(books, window.start, window.end)
   const previous = panelSpanWindow(panelPreviousCalendarMonth(window.months[0] ?? "2026-11"), 3)
+  const weekOfSale = series.find((point) => point.on === "2026-10-19")
+  const opening = series[0]
+  const closing = series[series.length - 1]
 
-  assertEquals(series.map((point) => point.on), ["2026-09-01", "2026-10-01", "2026-11-01"])
-  assertEquals(series[0]?.soldCents, 2000)
-  assertEquals(series[1]?.soldCents, 9000)
-  assertEquals(series[2]?.soldCents, 15000)
+  assertEquals(series.length, 14)
+  assertEquals(opening?.on, "2026-09-01")
+  assertEquals(opening?.through, "2026-09-06")
+  assertEquals(opening?.soldCents, 2000)
+  assertEquals(weekOfSale?.on, "2026-10-19")
+  assertEquals(weekOfSale?.through, "2026-10-25")
+  assertEquals(weekOfSale?.soldCents, 9000)
+  assertEquals(closing?.on, "2026-11-30")
+  assertEquals(closing?.through, "2026-11-30")
+  assertEquals(closing?.spentCents, 3500)
   assertEquals(
     series.reduce((sum, point) => sum + point.soldCents, 0),
     span.soldCents,

@@ -154,8 +154,8 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
               Visão financeira
             </h2>
             <p className="mt-1 text-sm text-muted">
-              {panel.seriesGrain === "month"
-                ? "Vendido e gastos, um ponto por mês."
+              {panel.seriesGrain === "week"
+                ? "Vendido e gastos, um ponto por semana."
                 : "Vendido e gastos, um ponto por dia do mês."}
             </p>
             <div className="mt-4">

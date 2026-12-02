@@ -2006,6 +2006,7 @@ export function panelCalendarMonthFromInstant(instant: Date): string {
 
 export type PanelDailyPoint = {
   on: string
+  through?: string
   soldCents: number
   receivedCents: number
   receivableCents: number
@@ -2080,14 +2081,33 @@ export function panelSpanWindow(endMonth: string, span: PanelSpan): {
   return { start: first.start, end: last.end, months }
 }
 
-export function panelMonthlySeries(
+function weekdayFromMonday(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number)
+  const sunday = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
+  return (sunday + 6) % 7
+}
+
+export function panelWeekRanges(start: string, end: string): { start: string; end: string }[] {
+  const weeks: { start: string; end: string }[] = []
+  let cursor = start
+  while (cursor <= end) {
+    const remaining = 6 - weekdayFromMonday(cursor)
+    const sunday = shiftCalendarDate(cursor, remaining)
+    const weekEnd = sunday > end ? end : sunday
+    weeks.push({ start: cursor, end: weekEnd })
+    cursor = shiftCalendarDate(weekEnd, 1)
+  }
+  return weeks
+}
+
+export function panelWeeklySeries(
   input: Omit<Parameters<typeof panelFigures>[0], "start" | "end">,
-  months: readonly string[],
+  start: string,
+  end: string,
 ): PanelDailyPoint[] {
-  return months.map((month) => {
-    const { start, end } = panelCalendarMonth(month)
-    const figures = panelFigures({ ...input, start, end })
-    return { on: start, ...figures }
+  return panelWeekRanges(start, end).map((week) => {
+    const figures = panelFigures({ ...input, start: week.start, end: week.end })
+    return { on: week.start, through: week.end, ...figures }
   })
 }
 

@@ -89,7 +89,7 @@ Aluguel, luz da loja, internet, manutenção e marketing são gastos avulsos: va
 
 ## Painel
 
-Período: 1, 3 ou 6 meses corridos, terminando no mês escolhido. O de 1 mês mostra um ponto por dia. Os de 3 e 6 meses somam um ponto por mês. A variação compara com o período anterior do mesmo tamanho. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos. Lucro bruto é vendido menos o custo de produzir as peças vendidas (material, energia, depreciação, embalagem, manipulação e falha da memória do produto). A margem média é esse lucro sobre o vendido.
+Período: 1, 3 ou 6 meses corridos, terminando no mês escolhido. O de 1 mês mostra um ponto por dia. Os de 3 e 6 meses somam um ponto por semana, de segunda a domingo. A variação compara com o período anterior do mesmo tamanho. Vendido é a soma dos pedidos confirmados ou já andados, exceto cancelados, pela data da confirmação. Recebido inclui devolução. A receber é o saldo aberto. Gastos é a soma dos gastos. Lucro bruto é vendido menos o custo de produzir as peças vendidas (material, energia, depreciação, embalagem, manipulação e falha da memória do produto). A margem média é esse lucro sobre o vendido.
 
 Também aparecem a fila, o alerta de sem pagamento, o custo desatualizado, os aniversariantes e os mínimos de insumo e de prateleira.
 

@@ -19,24 +19,24 @@ function dayLabel(on: string): string {
   return String(Number(day))
 }
 
-function monthLabel(on: string): string {
-  const [year, month] = on.split("-").map(Number)
-  const formatted = new Intl.DateTimeFormat("pt-BR", {
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, month - 1, 1)))
-  const clean = formatted.replace(".", "")
-  return clean.charAt(0).toUpperCase() + clean.slice(1)
+function weekAxisLabel(on: string): string {
+  return `${Number(on.slice(8, 10))}/${Number(on.slice(5, 7))}`
 }
 
-function monthTitle(on: string): string {
-  const [year, month] = on.split("-").map(Number)
-  const formatted = new Intl.DateTimeFormat("pt-BR", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, month - 1, 1)))
-  return formatted.charAt(0).toUpperCase() + formatted.slice(1)
+function weekTitle(start: string, through: string): string {
+  const format = (iso: string, withYear: boolean) => {
+    const [year, month, day] = iso.split("-").map(Number)
+    const formatted = new Intl.DateTimeFormat("pt-BR", {
+      day: "numeric",
+      month: "short",
+      year: withYear ? "numeric" : undefined,
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(year, month - 1, day)))
+    return formatted.replace(".", "")
+  }
+  const sameDay = start === through
+  if (sameDay) return format(start, true)
+  return `${format(start, false)} – ${format(through, true)}`
 }
 
 export function FinancialChart({
@@ -44,13 +44,13 @@ export function FinancialChart({
   grain = "day",
 }: {
   points: readonly PanelDailyPoint[]
-  grain?: "day" | "month"
+  grain?: "day" | "week"
 }) {
   const data = useMemo(
     () =>
       points.map((point) => ({
-        day: grain === "month" ? monthLabel(point.on) : dayLabel(point.on),
-        title: grain === "month" ? monthTitle(point.on) : `Dia ${dayLabel(point.on)}`,
+        day: grain === "week" ? weekAxisLabel(point.on) : dayLabel(point.on),
+        title: grain === "week" ? weekTitle(point.on, point.through ?? point.on) : `Dia ${dayLabel(point.on)}`,
         soldCents: point.soldCents,
         spentCents: point.spentCents,
       })),
@@ -67,7 +67,7 @@ export function FinancialChart({
             tick={{ fill: "var(--muted)", fontSize: 12 }}
             axisLine={{ stroke: "var(--line)" }}
             tickLine={false}
-            interval={grain === "month" ? 0 : "preserveStartEnd"}
+            interval={grain === "week" && points.length <= 16 ? 0 : "preserveStartEnd"}
           />
           <YAxis
             tick={{ fill: "var(--muted)", fontSize: 12 }}
