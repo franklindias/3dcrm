@@ -2184,6 +2184,23 @@ export function panelSpanWindow(endMonth: string, span: PanelSpan): {
   return { start: first.start, end: last.end, months }
 }
 
+export function panelComparisonWindow(endMonth: string, span: PanelSpan, today: string): {
+  start: string
+  end: string
+} {
+  const current = panelSpanWindow(endMonth, span)
+  const previousEndMonth = panelPreviousCalendarMonth(current.months[0] ?? endMonth)
+  const previous = panelSpanWindow(previousEndMonth, span)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || today.slice(0, 7) !== endMonth) {
+    return { start: previous.start, end: previous.end }
+  }
+  const day = Number(today.slice(8, 10))
+  const previousLast = panelCalendarMonth(previous.months[previous.months.length - 1] ?? previousEndMonth)
+  const lastDay = Number(previousLast.end.slice(8, 10))
+  const clipped = String(Math.min(day, lastDay)).padStart(2, "0")
+  return { start: previous.start, end: `${previousLast.start.slice(0, 8)}${clipped}` }
+}
+
 function weekdayFromMonday(iso: string): number {
   const [year, month, day] = iso.split("-").map(Number)
   const sunday = new Date(Date.UTC(year, month - 1, day)).getUTCDay()

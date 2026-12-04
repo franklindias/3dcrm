@@ -8,7 +8,7 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
-  panelPreviousCalendarMonth,
+  panelComparisonWindow,
   panelSpanWindow,
   panelWeeklySeries,
   panelRecentOrderChip,
@@ -416,8 +416,7 @@ export async function readPanel(month: string, span: PanelSpan = 1): Promise<Pan
   const dailySeries = span === 1
     ? panelDailySeries(books, start, end)
     : panelWeeklySeries(books, start, end)
-  const previousEnd = panelPreviousCalendarMonth(window.months[0] ?? month)
-  const previousWindow = panelSpanWindow(previousEnd, span)
+  const previousWindow = panelComparisonWindow(month, span, shopCalendarDate(now))
   const previousFigures = panelFigures({ ...books, start: previousWindow.start, end: previousWindow.end })
   const changes: PanelFigureChanges = {
     soldCents: panelFigureChangePercent(figures.soldCents, previousFigures.soldCents),

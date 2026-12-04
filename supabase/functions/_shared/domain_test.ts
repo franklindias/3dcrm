@@ -34,6 +34,7 @@ import {
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
+  panelComparisonWindow,
   panelPreviousCalendarMonth,
   panelSpanWindow,
   panelWeeklySeries,
@@ -1881,6 +1882,39 @@ Deno.test("1, 3 e 6 meses correm até o mês escolhido e a semana soma o cartão
     end: "2026-08-31",
     months: ["2026-06", "2026-07", "2026-08"],
   })
+})
+
+Deno.test("a variação do mês corrente para no mesmo dia do mês anterior", () => {
+  assertEquals(panelComparisonWindow("2026-12", 1, "2026-12-10"), {
+    start: "2026-11-01",
+    end: "2026-11-10",
+  })
+  assertEquals(panelComparisonWindow("2026-12", 3, "2026-12-04"), {
+    start: "2026-07-01",
+    end: "2026-09-04",
+  })
+  assertEquals(panelComparisonWindow("2026-11", 1, "2026-12-10"), {
+    start: "2026-10-01",
+    end: "2026-10-31",
+  })
+  assertEquals(panelComparisonWindow("2026-03", 1, "2026-03-31"), {
+    start: "2026-02-01",
+    end: "2026-02-28",
+  })
+
+  const books = {
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-11-08", totalCents: 4000, paidCents: 4000, costCents: 1000 },
+      { status: "confirmed", confirmedOn: "2026-11-15", totalCents: 9000, paidCents: 9000, costCents: 2000 },
+      { status: "confirmed", confirmedOn: "2026-12-03", totalCents: 5000, paidCents: 1000, costCents: 1500 },
+    ],
+    payments: [] as { on: string; amountCents: number }[],
+    filamentPurchases: [] as { on: string; amountCents: number }[],
+    supplyPurchases: [] as { on: string; amountCents: number }[],
+    looseExpenses: [] as { on: string; amountCents: number }[],
+  }
+  const compared = panelComparisonWindow("2026-12", 1, "2026-12-10")
+  assertEquals(panelFigures({ ...books, start: compared.start, end: compared.end }).soldCents, 4000)
 })
 
 Deno.test("o chip de pedido recente deriva pagamento e produção", () => {
