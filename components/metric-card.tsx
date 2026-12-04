@@ -9,6 +9,7 @@ export function MetricCard({
   changePercent,
   detail,
   chart,
+  alwaysCompare = false,
 }: {
   id: string
   label: string
@@ -16,6 +17,7 @@ export function MetricCard({
   changePercent: number | null
   detail?: string | null
   chart: ReactNode
+  alwaysCompare?: boolean
 }) {
   const change =
     changePercent == null
@@ -35,14 +37,14 @@ export function MetricCard({
         {formatCents(valueCents)}
       </p>
       {detail ? <p className="mt-1 text-[13px] tabular-nums text-muted">{detail}</p> : null}
-      {change != null ? (
+      {change != null || alwaysCompare ? (
         <p
           className={[
             "mt-2 text-sm font-medium tabular-nums",
             changePercent != null && changePercent < 0 ? "text-failure" : "text-ink",
           ].join(" ")}
         >
-          {change} <span className="font-normal text-muted">vs mês anterior</span>
+          {change ?? "—"} <span className="font-normal text-muted">vs mês anterior</span>
         </p>
       ) : null}
       {chart}

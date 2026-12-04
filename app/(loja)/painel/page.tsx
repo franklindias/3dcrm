@@ -139,6 +139,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
                 label={item.label}
                 valueCents={panel.figures[item.key]}
                 changePercent={panel.changes[item.key]}
+                alwaysCompare
                 detail={
                   item.key === "grossProfitCents" && panel.grossMarginPercent != null
                     ? `${panel.grossMarginPercent}% de margem`
@@ -154,9 +155,13 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
               Visão financeira
             </h2>
             <p className="mt-1 text-sm text-muted">
-              {panel.seriesGrain === "week"
-                ? "Vendido e gastos, um ponto por semana."
-                : "Vendido e gastos, um ponto por dia do mês."}
+              {month === maxMonth
+                ? panel.seriesGrain === "week"
+                  ? "Vendido e gastos até hoje, um ponto por semana."
+                  : "Vendido e gastos até hoje, um ponto por dia."
+                : panel.seriesGrain === "week"
+                  ? "Vendido e gastos, um ponto por semana."
+                  : "Vendido e gastos, um ponto por dia do mês."}
             </p>
             <div className="mt-4">
               <FinancialChart points={panel.dailySeries} grain={panel.seriesGrain} />

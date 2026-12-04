@@ -2184,6 +2184,12 @@ export function panelSpanWindow(endMonth: string, span: PanelSpan): {
   return { start: first.start, end: last.end, months }
 }
 
+export function panelVisibleEnd(start: string, end: string, today: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return end
+  if (today < start || today > end) return end
+  return today
+}
+
 export function panelComparisonWindow(endMonth: string, span: PanelSpan, today: string): {
   start: string
   end: string

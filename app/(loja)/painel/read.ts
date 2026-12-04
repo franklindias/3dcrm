@@ -10,6 +10,7 @@ import {
   panelGrossMarginPercent,
   panelComparisonWindow,
   panelSpanWindow,
+  panelVisibleEnd,
   panelWeeklySeries,
   panelRecentOrderChip,
   periodExpenseBuckets,
@@ -228,8 +229,10 @@ function isOrderStatus(value: string): value is OrderStatus {
 
 export async function readPanel(month: string, span: PanelSpan = 1): Promise<PanelSnapshot> {
   const now = new Date()
+  const today = shopCalendarDate(now)
   const window = panelSpanWindow(month, span)
-  const { start, end } = window
+  const start = window.start
+  const end = panelVisibleEnd(window.start, window.end, today)
   const supabase = await createClient()
   const failed: PanelSnapshot = {
     month,
@@ -416,7 +419,7 @@ export async function readPanel(month: string, span: PanelSpan = 1): Promise<Pan
   const dailySeries = span === 1
     ? panelDailySeries(books, start, end)
     : panelWeeklySeries(books, start, end)
-  const previousWindow = panelComparisonWindow(month, span, shopCalendarDate(now))
+  const previousWindow = panelComparisonWindow(month, span, today)
   const previousFigures = panelFigures({ ...books, start: previousWindow.start, end: previousWindow.end })
   const changes: PanelFigureChanges = {
     soldCents: panelFigureChangePercent(figures.soldCents, previousFigures.soldCents),

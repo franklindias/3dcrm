@@ -35,6 +35,7 @@ import {
   panelFigures,
   panelGrossMarginPercent,
   panelComparisonWindow,
+  panelVisibleEnd,
   panelPreviousCalendarMonth,
   panelSpanWindow,
   panelWeeklySeries,
@@ -1915,6 +1916,30 @@ Deno.test("a variação do mês corrente para no mesmo dia do mês anterior", ()
   }
   const compared = panelComparisonWindow("2026-12", 1, "2026-12-10")
   assertEquals(panelFigures({ ...books, start: compared.start, end: compared.end }).soldCents, 4000)
+})
+
+Deno.test("o gráfico do mês corrente termina hoje e o restante fica no passado", () => {
+  assertEquals(panelVisibleEnd("2026-12-01", "2026-12-31", "2026-12-04"), "2026-12-04")
+  assertEquals(panelVisibleEnd("2026-10-01", "2026-12-31", "2026-12-04"), "2026-12-04")
+  assertEquals(panelVisibleEnd("2026-11-01", "2026-11-30", "2026-12-04"), "2026-11-30")
+
+  const books = {
+    orders: [
+      { status: "confirmed", confirmedOn: "2026-12-02", totalCents: 3000, paidCents: 3000, costCents: 1000 },
+      { status: "confirmed", confirmedOn: "2026-12-20", totalCents: 8000, paidCents: 8000, costCents: 2000 },
+    ],
+    payments: [] as { on: string; amountCents: number }[],
+    filamentPurchases: [] as { on: string; amountCents: number }[],
+    supplyPurchases: [] as { on: string; amountCents: number }[],
+    looseExpenses: [] as { on: string; amountCents: number }[],
+  }
+  const end = panelVisibleEnd("2026-12-01", "2026-12-31", "2026-12-04")
+  const series = panelDailySeries(books, "2026-12-01", end)
+  assertEquals(series.length, 4)
+  assertEquals(series[0]?.on, "2026-12-01")
+  assertEquals(series[3]?.on, "2026-12-04")
+  assertEquals(series[1]?.soldCents, 3000)
+  assertEquals(panelFigures({ ...books, start: "2026-12-01", end }).soldCents, 3000)
 })
 
 Deno.test("o chip de pedido recente deriva pagamento e produção", () => {
