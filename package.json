@@ -1,7 +1,28 @@
 {
   "name": "3dcrm",
+  "description": "Sistema open source de gestão para lojas de impressão 3D: precificação, orçamentos, pedidos, fila de produção, estoque, gastos e redes sociais.",
+  "license": "MIT",
   "private": true,
   "type": "module",
+  "author": "Franklin Dias",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/franklindias/3dcrm.git"
+  },
+  "bugs": {
+    "url": "https://github.com/franklindias/3dcrm/issues"
+  },
+  "homepage": "https://github.com/franklindias/3dcrm#readme",
+  "keywords": [
+    "3d-printing",
+    "crm",
+    "erp",
+    "impressao-3d",
+    "react",
+    "vite",
+    "tailwindcss",
+    "supabase"
+  ],
   "packageManager": "pnpm@10.34.9",
   "scripts": {
     "dev": "vite",

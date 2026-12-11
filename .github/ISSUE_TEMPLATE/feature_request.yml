@@ -1,0 +1,38 @@
+name: Proposta de funcionalidade
+description: Sugira uma melhoria ou novo recurso para o 3D CRM
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de abrir uma proposta, dê uma olhada em `docs/prd.md`, `GLOSSARY.md` e `docs/adr/` para verificar se o tema já tem decisão registrada ou está fora do escopo atual.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema operacional isso resolve?
+      description: Conte o cenário real na rotina da loja de impressão 3D que motivou a ideia.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solução proposta
+      description: Descreva como você imagina o comportamento (telas, regras de negócio, integrações).
+    validations:
+      required: true
+
+  - type: textarea
+    id: adr_impact
+    attributes:
+      label: Impacto em ADRs ou regras existentes
+      description: Essa mudança altera precificação, estoque, produção, gastos, Zernio ou autenticação? Se sim, cite qual ADR é afetado.
+      placeholder: Ex.: Nenhuma regra de ADR alterada / Afeta ADR 0003 porque...
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas ou contexto adicional
+      description: Outras abordagens que você pensou, referências ou mockups.

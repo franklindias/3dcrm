@@ -24,25 +24,27 @@ navegador
 | Teste da fórmula e das transições | Deno test, red-green-refactor via `/tdd` |
 | Idioma e moeda | pt-BR, centavos de real |
 
-## Pastas, quando a aplicação existir
+## Estrutura de pastas
 
 ```
-app/                         rotas e telas
-supabase/migrations/         schema e RLS
-supabase/functions/_shared/  pricing.ts e clientes internos
+app/                         rotas e telas (Vite + React Router)
+components/                  componentes compartilhados da interface
+lib/                         utilitários, cliente Supabase e helpers
+src/                         entrada do app Vite
+supabase/migrations/         schema, buckets e políticas RLS
+supabase/functions/_shared/  pricing.ts, domain.ts e testes Deno
 supabase/functions/pricing/
 supabase/functions/orders/
 supabase/functions/production/
 supabase/functions/inventory/
 supabase/functions/expenses/
+supabase/functions/product-files/
 supabase/functions/zernio/
 ```
 
-Ainda não criar essas pastas até o ticket da fatia correspondente.
-
 ## Skills instaladas
 
-Ficam em `.agents/skills/`, no escopo do projeto, para o Cursor. Atualizar com `npx skills update`.
+Ficam em `.agents/skills/`, no escopo do projeto. Atualizar com `npx skills update`. Cada skill de terceiros conserva a licença de seu repositório de origem.
 
 | Skill | Para quê | Origem |
 | --- | --- | --- |
@@ -61,6 +63,6 @@ Uma skill em progresso no repositório do Matt Pocock, `software-factory`, foi i
 
 Skills de propósito estreito que vieram no conjunto do Matt Pocock (`migrate-to-shoehorn`, `git-guardrails-claude-code`, `teach`, `scaffold-exercises`) permanecem instaladas e só entram se a tarefa for a delas.
 
-## O que não entra na primeira aplicação
+## O que não entra na arquitetura
 
-Route Handler como backend de domínio, Prisma, service role no navegador, biblioteca de gráficos, kit de dashboard pronto, segunda implementação da fórmula no navegador.
+Route Handler como backend de domínio, Prisma, service role no navegador, kit de dashboard pronto, segunda implementação da fórmula de preço no navegador.

@@ -8,7 +8,7 @@ Quando uma tarefa tocar preço, estoque, produção, gasto ou Zernio, leia o ADR
 
 ### Issue tracker
 
-Issues locais em `.scratch/`. See `docs/agents/issue-tracker.md`.
+Issues e PRs no GitHub (`gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

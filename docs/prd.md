@@ -2,7 +2,7 @@
 
 Sistema interno de uma loja de impressão 3D: cadastrar a peça e o preço, orçar, vender, produzir, controlar gramas e prateleira, lançar gastos e, numa leva seguinte, publicar e medir Instagram, TikTok e anúncios.
 
-Data: 14 de novembro de 2026. Status: entendimento fechado, pronto para fatiar. A aplicação ainda não existe.
+Data: 14 de novembro de 2026. Status: especificações implementadas (mantido como contrato de produto vivo).
 
 Os nomes estão em [GLOSSARY.md](../GLOSSARY.md). A fórmula está no [ADR 0003](adr/0003-precificacao.md). Estoque, fila e arquivo estão no [ADR 0005](adr/0005-estoque-e-producao.md).
 
@@ -12,7 +12,7 @@ Os nomes estão em [GLOSSARY.md](../GLOSSARY.md). A fórmula está no [ADR 0003]
 - Interface em português, valores em reais, fuso de São Paulo.
 - O fatiador fica fora. A composição guarda gramas e minutos.
 - Carga tributária começa em zero.
-- Issues ficam em `.scratch/` até existir um repositório remoto.
+- Issues e propostas de evolução ficam nas GitHub Issues deste repositório.
 - Criar anúncio, nota fiscal, marketplace, portal do cliente e envio de mensagem ficam para depois das fatias abaixo.
 
 ## Um dia na loja
@@ -181,6 +181,6 @@ Nota fiscal, boleto, Mercado Livre, leitura de G-code, resina, várias lojas, v�
 - Métrica consultada ao vivo estoura o limite da Zernio. A fatia 10 lê cópia local.
 - Anúncio criado por engano gasta dinheiro da loja. A criação não está especificada.
 
-## Pronto para fatiar
+## Fatiamento de novas entregas
 
-`/to-tickets` pode quebrar cada fatia em tickets verticais, em `.scratch/<slug>/issues/`. A fatia 3 começa pelo teste dos 2927 centavos.
+Novas evoluções fora das fatias entregues devem ser discutidas em GitHub Issues (e virar ADR quando alterarem regra de produto ou arquitetura).
