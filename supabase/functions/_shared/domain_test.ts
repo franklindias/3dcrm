@@ -30,11 +30,16 @@ import {
   listSkus,
   metricView,
   panelCalendarMonth,
+  panelCumulativeSeries,
   panelDailySeries,
+  panelExpenseBreakdown,
   panelFigureChangePercent,
   panelFigures,
   panelGrossMarginPercent,
   panelComparisonWindow,
+  panelPaymentMix,
+  panelProductProfitability,
+  panelQuoteSummary,
   panelVisibleEnd,
   panelPreviousCalendarMonth,
   panelSpanWindow,
@@ -2561,4 +2566,183 @@ Deno.test("o webhook de teste e o evento que não é métrica não sincronizam",
   assertEquals(webhookSync("analytics.synced", false), "posts")
   assertEquals(webhookSync("account.ads.sync_recovered", false), "ads")
   assertEquals(webhookSync("campaign.status_changed", false), null)
+})
+
+Deno.test("composição de gastos separa produção de estrutura e ordena por maior valor", () => {
+  const breakdown = panelExpenseBreakdown(
+    [
+      { category: "filament", on: "2026-12-02", amountCents: 12000 },
+      { category: "supply", on: "2026-12-03", amountCents: 3000 },
+      { category: "rent", on: "2026-12-05", amountCents: 15000 },
+      { category: "marketing", on: "2026-11-28", amountCents: 99999 },
+    ],
+    "2026-12-01",
+    "2026-12-31",
+  )
+
+  assertEquals(breakdown.totalCents, 30000)
+  assertEquals(breakdown.productionCents, 15000)
+  assertEquals(breakdown.structureCents, 15000)
+  assertEquals(breakdown.categories, [
+    { category: "rent", group: "structure", amountCents: 15000, sharePercent: 50 },
+    { category: "filament", group: "production", amountCents: 12000, sharePercent: 40 },
+    { category: "supply", group: "production", amountCents: 3000, sharePercent: 10 },
+  ])
+})
+
+Deno.test("mix de recebimentos soma entradas por meio e isola devoluções", () => {
+  const mix = panelPaymentMix(
+    [
+      { on: "2026-12-01", method: "pix", amountCents: 15000 },
+      { on: "2026-12-02", method: "card", amountCents: 5000 },
+      { on: "2026-12-03", method: "pix", amountCents: -2000 },
+      { on: "2026-11-30", method: "cash", amountCents: 8000 },
+    ],
+    "2026-12-01",
+    "2026-12-31",
+  )
+
+  assertEquals(mix.grossInflowCents, 20000)
+  assertEquals(mix.refundCents, 2000)
+  assertEquals(mix.netReceivedCents, 18000)
+  assertEquals(mix.byMethod, [
+    { method: "pix", grossCents: 15000, netCents: 13000, sharePercent: 75 },
+    { method: "card", grossCents: 5000, netCents: 5000, sharePercent: 25 },
+    { method: "cash", grossCents: 0, netCents: 0, sharePercent: 0 },
+  ])
+})
+
+Deno.test("rentabilidade por produto rateia desconto e calcula retorno por hora de máquina", () => {
+  const summary = panelProductProfitability(
+    [
+      {
+        status: "confirmed",
+        confirmedOn: "2026-12-05",
+        discountCents: 1000,
+        lines: [
+          {
+            productId: 1,
+            productName: "Suporte de câmera",
+            quantity: 2,
+            unitPriceCents: 3000,
+            unitCostCents: 1000,
+            unitPrintMinutes: 60,
+            canceled: false,
+          },
+          {
+            productId: 2,
+            productName: "Vaso geométrico",
+            quantity: 1,
+            unitPriceCents: 4000,
+            unitCostCents: 1500,
+            unitPrintMinutes: 180,
+            canceled: false,
+          },
+        ],
+      },
+      {
+        status: "canceled",
+        confirmedOn: "2026-12-06",
+        discountCents: 0,
+        lines: [
+          {
+            productId: 1,
+            productName: "Suporte de câmera",
+            quantity: 5,
+            unitPriceCents: 3000,
+            unitCostCents: 1000,
+            unitPrintMinutes: 60,
+            canceled: false,
+          },
+        ],
+      },
+    ],
+    "2026-12-01",
+    "2026-12-31",
+  )
+
+  assertEquals(summary.orderCount, 1)
+  assertEquals(summary.averageTicketCents, 9000)
+  assertEquals(summary.totalDiscountCents, 1000)
+  assertEquals(summary.discountRatePercent, 10)
+  assertEquals(summary.totalPrintMinutes, 300)
+  // Suporte: 6000 bruto -> 5400 líquido, custo 2000 -> lucro 3400 em 120 min = 1700/h
+  // Vaso: 4000 bruto -> 3600 líquido, custo 1500 -> lucro 2100 em 180 min = 700/h
+  assertEquals(summary.products.length, 2)
+  assertEquals(summary.products[0], {
+    productId: 1,
+    productName: "Suporte de câmera",
+    units: 2,
+    revenueCents: 5400,
+    costCents: 2000,
+    grossProfitCents: 3400,
+    marginPercent: 62,
+    printMinutes: 120,
+    profitPerHourCents: 1700,
+  })
+  assertEquals(summary.products[1], {
+    productId: 2,
+    productName: "Vaso geométrico",
+    units: 1,
+    revenueCents: 3600,
+    costCents: 1500,
+    grossProfitCents: 2100,
+    marginPercent: 58,
+    printMinutes: 180,
+    profitPerHourCents: 700,
+  })
+  assertEquals(summary.overallProfitPerHourCents, 1100)
+})
+
+Deno.test("resumo de orçamentos mede pipeline aguardando e conversão no período", () => {
+  const quotes = panelQuoteSummary(
+    [
+      { status: "waiting", totalCents: 8500, decidedOn: null },
+      { status: "waiting", totalCents: 4500, decidedOn: null },
+      { status: "accepted", totalCents: 10000, decidedOn: "2026-12-10" },
+      { status: "accepted", totalCents: 6000, decidedOn: "2026-12-12" },
+      { status: "rejected", totalCents: 3000, decidedOn: "2026-12-14" },
+      { status: "rejected", totalCents: 9000, decidedOn: "2026-11-05" },
+    ],
+    "2026-12-01",
+    "2026-12-31",
+  )
+
+  assertEquals(quotes, {
+    waitingCount: 2,
+    waitingCents: 13000,
+    acceptedInPeriodCount: 2,
+    rejectedInPeriodCount: 1,
+    conversionPercent: 67,
+  })
+})
+
+Deno.test("série acumulada soma vendido, recebido, gastos, custo e saldo de caixa", () => {
+  const cumulative = panelCumulativeSeries([
+    { on: "2026-12-01", soldCents: 5000, receivedCents: 3000, receivableCents: 2000, spentCents: 1000, grossProfitCents: 3000 },
+    { on: "2026-12-02", soldCents: 4000, receivedCents: 4000, receivableCents: 0, spentCents: 2500, grossProfitCents: 2200 },
+  ])
+
+  assertEquals(cumulative, [
+    {
+      on: "2026-12-01",
+      through: undefined,
+      soldCents: 5000,
+      receivedCents: 3000,
+      spentCents: 1000,
+      costCents: 2000,
+      grossProfitCents: 3000,
+      netCashCents: 2000,
+    },
+    {
+      on: "2026-12-02",
+      through: undefined,
+      soldCents: 9000,
+      receivedCents: 7000,
+      spentCents: 3500,
+      costCents: 3800,
+      grossProfitCents: 5200,
+      netCashCents: 3500,
+    },
+  ])
 })
