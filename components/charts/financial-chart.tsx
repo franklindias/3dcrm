@@ -300,9 +300,14 @@ export function FinancialChart({
           </p>
         </div>
       ) : (
-        <div className="mt-3 h-72 w-full" role="img" aria-label={`Gráfico de ${lensSubtitle}`}>
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={activeData} margin={{ top: 8, right: 6, bottom: 4, left: 0 }} barGap={2}>
+        <div className="mt-3 h-72 w-full min-w-0" role="img" aria-label={`Gráfico de ${lensSubtitle}`}>
+          <ResponsiveContainer width="100%" height={288} minWidth={0}>
+            <ComposedChart
+              key={lens}
+              data={activeData}
+              margin={{ top: 8, right: 6, bottom: 4, left: 0 }}
+              barGap={2}
+            >
               <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="axis"
@@ -324,102 +329,109 @@ export function FinancialChart({
               />
               {lens === "cashflow" ? <ReferenceLine y={0} stroke="var(--line)" strokeWidth={1.5} /> : null}
 
+              {/* Recharts 2.x ignora séries dentro de React.Fragment; cada série precisa ser filha direta */}
               {lens === "sales_expenses" ? (
-                <>
-                  <Bar
-                    dataKey="soldCents"
-                    name="Vendido"
-                    fill="var(--primary)"
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={24}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    dataKey="spentCents"
-                    name="Gastos"
-                    fill="#b9504e"
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={24}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="grossProfitCents"
-                    name="Lucro bruto"
-                    stroke="var(--ink)"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
-                  />
-                </>
+                <Bar
+                  dataKey="soldCents"
+                  name="Vendido"
+                  fill="var(--primary)"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "sales_expenses" ? (
+                <Bar
+                  dataKey="spentCents"
+                  name="Gastos"
+                  fill="#b9504e"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "sales_expenses" ? (
+                <Line
+                  type="monotone"
+                  dataKey="grossProfitCents"
+                  name="Lucro bruto"
+                  stroke="var(--ink)"
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                />
               ) : null}
 
               {lens === "cashflow" ? (
-                <>
-                  <Bar
-                    dataKey="receivedCents"
-                    name="Recebido"
-                    fill="#1f6c9f"
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={24}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    dataKey="spentCents"
-                    name="Gastos"
-                    fill="#b9504e"
-                    radius={[3, 3, 0, 0]}
-                    maxBarSize={24}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="netCashCents"
-                    name="Saldo líquido"
-                    stroke="var(--ink)"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
-                  />
-                </>
+                <Bar
+                  dataKey="receivedCents"
+                  name="Recebido"
+                  fill="#1f6c9f"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "cashflow" ? (
+                <Bar
+                  dataKey="spentCents"
+                  name="Gastos"
+                  fill="#b9504e"
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={24}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "cashflow" ? (
+                <Line
+                  type="monotone"
+                  dataKey="netCashCents"
+                  name="Saldo líquido"
+                  stroke="var(--ink)"
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                />
               ) : null}
 
               {lens === "cumulative" ? (
-                <>
-                  <Line
-                    type="monotone"
-                    dataKey="soldCents"
-                    name="Vendido"
-                    stroke="var(--primary)"
-                    strokeWidth={2.25}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="receivedCents"
-                    name="Recebido"
-                    stroke="#1f6c9f"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="spentCents"
-                    name="Gastos"
-                    stroke="#b9504e"
-                    strokeWidth={2}
-                    strokeDasharray="4 3"
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                    isAnimationActive={false}
-                  />
-                </>
+                <Line
+                  type="monotone"
+                  dataKey="soldCents"
+                  name="Vendido"
+                  stroke="var(--primary)"
+                  strokeWidth={2.25}
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "cumulative" ? (
+                <Line
+                  type="monotone"
+                  dataKey="receivedCents"
+                  name="Recebido"
+                  stroke="#1f6c9f"
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {lens === "cumulative" ? (
+                <Line
+                  type="monotone"
+                  dataKey="spentCents"
+                  name="Gastos"
+                  stroke="#b9504e"
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                  dot={false}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                />
               ) : null}
             </ComposedChart>
           </ResponsiveContainer>
