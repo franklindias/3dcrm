@@ -166,7 +166,7 @@ async function renderPage(raw: ReturnType<typeof useRouteSearch>) {
 
           {/* Faixa 3 — Evolução financeira interativa (8) + Composição de gastos e recebimentos (4) */}
           <div className="grid grid-cols-1 gap-4 min-[1040px]:grid-cols-12">
-            <Card ariaLabelledby="painel-grafico" className="min-[1040px]:col-span-8">
+            <Card ariaLabelledby="painel-grafico" className="min-w-0 min-[1040px]:col-span-8">
               <FinancialChart
                 points={panel.dailySeries}
                 cumulativePoints={panel.cumulativeSeries}

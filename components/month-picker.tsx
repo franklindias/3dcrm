@@ -6,9 +6,11 @@ import { panelNextCalendarMonth, panelPreviousCalendarMonth } from "@/supabase/f
 
 function formatMonthLabel(month: string): string {
   const [year, monthNum] = month.split("-").map(Number)
-  const label = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(
-    new Date(Date.UTC(year, monthNum - 1, 1)),
-  )
+  const label = new Intl.DateTimeFormat("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, monthNum - 1, 1)))
   return label.charAt(0).toUpperCase() + label.slice(1)
 }
 
