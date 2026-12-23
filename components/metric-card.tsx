@@ -10,14 +10,18 @@ export function MetricCard({
   detail,
   chart,
   alwaysCompare = false,
+  compareLabel = "vs mês anterior",
+  invertTrend = false,
 }: {
   id: string
   label: string
   valueCents: number
   changePercent: number | null
   detail?: string | null
-  chart: ReactNode
+  chart?: ReactNode
   alwaysCompare?: boolean
+  compareLabel?: string
+  invertTrend?: boolean
 }) {
   const change =
     changePercent == null
@@ -27,6 +31,11 @@ export function MetricCard({
         : changePercent > 0
           ? `+${changePercent}%`
           : `${changePercent}%`
+
+  const isNegativeTone =
+    changePercent != null && (invertTrend ? changePercent > 0 : changePercent < 0)
+  const isPositiveTone =
+    changePercent != null && (invertTrend ? changePercent < 0 : changePercent > 0)
 
   return (
     <Card ariaLabelledby={id} className="flex flex-col">
@@ -41,13 +50,17 @@ export function MetricCard({
         <p
           className={[
             "mt-2 text-sm font-medium tabular-nums",
-            changePercent != null && changePercent < 0 ? "text-failure" : "text-ink",
+            isNegativeTone
+              ? "text-failure dark:text-[#f28b82]"
+              : isPositiveTone
+                ? "text-primary"
+                : "text-ink",
           ].join(" ")}
         >
-          {change ?? "—"} <span className="font-normal text-muted">vs mês anterior</span>
+          {change ?? "—"} <span className="font-normal text-muted">{compareLabel}</span>
         </p>
       ) : null}
-      {chart}
+      {chart ?? null}
     </Card>
   )
 }

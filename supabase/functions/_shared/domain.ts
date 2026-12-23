@@ -2391,6 +2391,336 @@ export function periodExpenseBuckets(rows: readonly { category: string; on: stri
   return { filamentPurchases, supplyPurchases, looseExpenses }
 }
 
+export type PanelExpenseCategoryItem = {
+  category: string
+  group: "production" | "structure"
+  amountCents: number
+  sharePercent: number
+}
+
+export type PanelExpenseBreakdown = {
+  totalCents: number
+  productionCents: number
+  structureCents: number
+  categories: PanelExpenseCategoryItem[]
+}
+
+export function panelExpenseBreakdown(
+  rows: readonly { category: string; on: string; amountCents: number }[],
+  start: string,
+  end: string,
+): PanelExpenseBreakdown {
+  const byCategory = new Map<string, number>()
+  let totalCents = 0
+  let productionCents = 0
+  let structureCents = 0
+
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.amountCents) || row.amountCents <= 0) continue
+    if (row.on < start || row.on > end) continue
+    totalCents += row.amountCents
+    if (row.category === "filament" || row.category === "supply") {
+      productionCents += row.amountCents
+    } else {
+      structureCents += row.amountCents
+    }
+    byCategory.set(row.category, (byCategory.get(row.category) ?? 0) + row.amountCents)
+  }
+
+  const categories: PanelExpenseCategoryItem[] = [...byCategory.entries()]
+    .map(([category, amountCents]) => ({
+      category,
+      group: (category === "filament" || category === "supply" ? "production" : "structure") as
+        | "production"
+        | "structure",
+      amountCents,
+      sharePercent: totalCents > 0 ? Math.round((amountCents / totalCents) * 100) : 0,
+    }))
+    .sort((left, right) => right.amountCents - left.amountCents || left.category.localeCompare(right.category))
+
+  return { totalCents, productionCents, structureCents, categories }
+}
+
+export type PanelPaymentMethodMix = {
+  method: PaymentMethod
+  grossCents: number
+  netCents: number
+  sharePercent: number
+}
+
+export type PanelPaymentMix = {
+  grossInflowCents: number
+  refundCents: number
+  netReceivedCents: number
+  byMethod: PanelPaymentMethodMix[]
+}
+
+export function panelPaymentMix(
+  payments: readonly { on: string; method: PaymentMethod; amountCents: number }[],
+  start: string,
+  end: string,
+): PanelPaymentMix {
+  const grossByMethod: Record<PaymentMethod, number> = { pix: 0, card: 0, cash: 0 }
+  const netByMethod: Record<PaymentMethod, number> = { pix: 0, card: 0, cash: 0 }
+  let grossInflowCents = 0
+  let refundCents = 0
+
+  for (const payment of payments) {
+    if (!Number.isSafeInteger(payment.amountCents) || payment.amountCents === 0) continue
+    if (payment.on < start || payment.on > end) continue
+    netByMethod[payment.method] += payment.amountCents
+    if (payment.amountCents > 0) {
+      grossInflowCents += payment.amountCents
+      grossByMethod[payment.method] += payment.amountCents
+    } else {
+      refundCents += -payment.amountCents
+    }
+  }
+
+  const methods: PaymentMethod[] = ["pix", "card", "cash"]
+  const byMethod: PanelPaymentMethodMix[] = methods
+    .map((method) => ({
+      method,
+      grossCents: grossByMethod[method],
+      netCents: netByMethod[method],
+      sharePercent: grossInflowCents > 0 ? Math.round((grossByMethod[method] / grossInflowCents) * 100) : 0,
+    }))
+    .sort((left, right) => right.grossCents - left.grossCents)
+
+  return {
+    grossInflowCents,
+    refundCents,
+    netReceivedCents: grossInflowCents - refundCents,
+    byMethod,
+  }
+}
+
+export type PanelProductProfitabilityItem = {
+  productId: number
+  productName: string
+  units: number
+  revenueCents: number
+  costCents: number
+  grossProfitCents: number
+  marginPercent: number | null
+  printMinutes: number
+  profitPerHourCents: number | null
+}
+
+export type PanelCommercialSummary = {
+  orderCount: number
+  averageTicketCents: number | null
+  grossBeforeDiscountCents: number
+  totalDiscountCents: number
+  discountRatePercent: number
+  totalPrintMinutes: number
+  overallProfitPerHourCents: number | null
+  products: PanelProductProfitabilityItem[]
+}
+
+export function panelProductProfitability(
+  orders: readonly {
+    status: string
+    confirmedOn: string | null
+    discountCents: number
+    lines: readonly {
+      productId: number
+      productName: string
+      quantity: number
+      unitPriceCents: number
+      unitCostCents: number
+      unitPrintMinutes: number
+      canceled: boolean
+    }[]
+  }[],
+  start: string,
+  end: string,
+): PanelCommercialSummary {
+  let orderCount = 0
+  let totalRevenueCents = 0
+  let totalGrossProfitCents = 0
+  let grossBeforeDiscountCents = 0
+  let totalDiscountCents = 0
+  let totalPrintMinutes = 0
+
+  const byProduct = new Map<
+    number,
+    {
+      productId: number
+      productName: string
+      units: number
+      revenueCents: number
+      costCents: number
+      printMinutes: number
+    }
+  >()
+
+  for (const order of orders) {
+    if (order.status === "draft" || order.status === "canceled") continue
+    if (order.confirmedOn == null || order.confirmedOn < start || order.confirmedOn > end) continue
+    const activeLines = order.lines.filter((line) => !line.canceled && line.quantity > 0)
+    if (activeLines.length === 0) continue
+
+    orderCount += 1
+    const lineGrossValues = activeLines.map((line) => line.quantity * line.unitPriceCents)
+    const orderGross = lineGrossValues.reduce((sum, value) => sum + value, 0)
+    const safeDiscount = Math.max(0, Math.min(orderGross, order.discountCents))
+    const orderNet = orderGross - safeDiscount
+
+    grossBeforeDiscountCents += orderGross
+    totalDiscountCents += safeDiscount
+    totalRevenueCents += orderNet
+
+    // Rateia o desconto do pedido proporcionalmente nas linhas para que Σ receita = total líquido.
+    const allocated: number[] = []
+    let allocatedSum = 0
+    let largestIndex = 0
+    for (let index = 0; index < activeLines.length; index += 1) {
+      const gross = lineGrossValues[index] ?? 0
+      if (gross > (lineGrossValues[largestIndex] ?? 0)) largestIndex = index
+      const net = orderGross > 0 ? Math.floor((gross * orderNet) / orderGross) : 0
+      allocated.push(net)
+      allocatedSum += net
+    }
+    const remainder = orderNet - allocatedSum
+    if (remainder !== 0 && allocated.length > 0) {
+      allocated[largestIndex] = (allocated[largestIndex] ?? 0) + remainder
+    }
+
+    for (let index = 0; index < activeLines.length; index += 1) {
+      const line = activeLines[index]
+      const revenueCents = allocated[index] ?? 0
+      const costCents = Math.max(0, line.unitCostCents) * line.quantity
+      const printMinutes = Math.max(0, line.unitPrintMinutes) * line.quantity
+
+      totalGrossProfitCents += revenueCents - costCents
+      totalPrintMinutes += printMinutes
+
+      const current = byProduct.get(line.productId)
+      if (current) {
+        current.units += line.quantity
+        current.revenueCents += revenueCents
+        current.costCents += costCents
+        current.printMinutes += printMinutes
+      } else {
+        byProduct.set(line.productId, {
+          productId: line.productId,
+          productName: line.productName,
+          units: line.quantity,
+          revenueCents,
+          costCents,
+          printMinutes,
+        })
+      }
+    }
+  }
+
+  const products: PanelProductProfitabilityItem[] = [...byProduct.values()]
+    .map((item) => {
+      const grossProfitCents = item.revenueCents - item.costCents
+      return {
+        ...item,
+        grossProfitCents,
+        marginPercent: panelGrossMarginPercent(item.revenueCents, grossProfitCents),
+        profitPerHourCents:
+          item.printMinutes > 0 ? Math.round((grossProfitCents * 60) / item.printMinutes) : null,
+      }
+    })
+    .sort((left, right) => right.grossProfitCents - left.grossProfitCents || right.revenueCents - left.revenueCents)
+
+  return {
+    orderCount,
+    averageTicketCents: orderCount > 0 ? Math.round(totalRevenueCents / orderCount) : null,
+    grossBeforeDiscountCents,
+    totalDiscountCents,
+    discountRatePercent:
+      grossBeforeDiscountCents > 0 ? Math.round((totalDiscountCents / grossBeforeDiscountCents) * 100) : 0,
+    totalPrintMinutes,
+    overallProfitPerHourCents:
+      totalPrintMinutes > 0 ? Math.round((totalGrossProfitCents * 60) / totalPrintMinutes) : null,
+    products,
+  }
+}
+
+export type PanelQuoteSummary = {
+  waitingCount: number
+  waitingCents: number
+  acceptedInPeriodCount: number
+  rejectedInPeriodCount: number
+  conversionPercent: number | null
+}
+
+export function panelQuoteSummary(
+  quotes: readonly {
+    status: "waiting" | "accepted" | "rejected"
+    totalCents: number
+    decidedOn: string | null
+  }[],
+  start: string,
+  end: string,
+): PanelQuoteSummary {
+  let waitingCount = 0
+  let waitingCents = 0
+  let acceptedInPeriodCount = 0
+  let rejectedInPeriodCount = 0
+
+  for (const quote of quotes) {
+    if (!Number.isSafeInteger(quote.totalCents) || quote.totalCents < 0) continue
+    if (quote.status === "waiting") {
+      waitingCount += 1
+      waitingCents += quote.totalCents
+      continue
+    }
+    if (quote.decidedOn == null || quote.decidedOn < start || quote.decidedOn > end) continue
+    if (quote.status === "accepted") acceptedInPeriodCount += 1
+    else if (quote.status === "rejected") rejectedInPeriodCount += 1
+  }
+
+  const decided = acceptedInPeriodCount + rejectedInPeriodCount
+  return {
+    waitingCount,
+    waitingCents,
+    acceptedInPeriodCount,
+    rejectedInPeriodCount,
+    conversionPercent: decided > 0 ? Math.round((acceptedInPeriodCount / decided) * 100) : null,
+  }
+}
+
+export type PanelCumulativePoint = {
+  on: string
+  through?: string
+  soldCents: number
+  receivedCents: number
+  spentCents: number
+  costCents: number
+  grossProfitCents: number
+  netCashCents: number
+}
+
+export function panelCumulativeSeries(points: readonly PanelDailyPoint[]): PanelCumulativePoint[] {
+  let soldCents = 0
+  let receivedCents = 0
+  let spentCents = 0
+  let grossProfitCents = 0
+
+  return points.map((point) => {
+    soldCents += point.soldCents
+    receivedCents += point.receivedCents
+    spentCents += point.spentCents
+    grossProfitCents += point.grossProfitCents
+    return {
+      on: point.on,
+      through: point.through,
+      soldCents,
+      receivedCents,
+      spentCents,
+      costCents: soldCents - grossProfitCents,
+      grossProfitCents,
+      netCashCents: receivedCents - spentCents,
+    }
+  })
+}
+
 export type ShelfLevel = {
   name: string
   quantity: number
