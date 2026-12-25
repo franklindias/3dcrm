@@ -467,3 +467,83 @@ Deno.test("o pedido fica pronto quando cada linha está pronta ou saiu da pratel
     { status: "handling", takenFromShelf: false },
   ]), false)
 })
+
+Deno.test("embalagem com saldo curto avisa e a baixa acontece mesmo assim", () => {
+  const sent = enqueueProduction([
+    linha({ id: "linha-1", orderId: "pedido-8", quantity: 3, unitPriceCents: 4200 }),
+  ])
+  if (!sent.ok) throw new Error(sent.message)
+  const started = startProduction(sent.lines[0], "impressora-4")
+  if (!started.ok) throw new Error(started.message)
+
+  const done = completeProduction({
+    line: started.line,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    packaging: [{ skuId: "saco", quantity: 3 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [{ id: "saco", name: "Saco Kraft", quantity: 1 }],
+  })
+  if (!done.ok) throw new Error(done.message)
+
+  assertEquals(done.deducted, true)
+  assertEquals(done.line.status, "handling")
+  assertEquals(done.skus, [{ id: "saco", name: "Saco Kraft", quantity: -2 }])
+  assertEquals(done.warnings, [
+    "O saldo de Saco Kraft não cobre 3 un. A baixa acontece mesmo assim.",
+  ])
+
+  const unnamed = completeProduction({
+    line: started.line,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [{ id: "saco", quantity: 0 }],
+  })
+  if (!unnamed.ok) throw new Error(unnamed.message)
+  assertEquals(unnamed.skus, [{ id: "saco", quantity: -2 }])
+  assertEquals(unnamed.warnings, [
+    "O saldo de embalagem não cobre 2 un. A baixa acontece mesmo assim.",
+  ])
+
+  const rep = enqueueReplenishment({
+    id: "reposicao-1",
+    productId: "suporte",
+    availability: "for_sale",
+    quantity: 2,
+  })
+  if (!rep.ok) throw new Error(rep.message)
+  const repStarted = startReplenishment(rep.replenishment, "impressora-4")
+  if (!repStarted.ok) throw new Error(repStarted.message)
+  const repDone = completeReplenishment({
+    replenishment: repStarted.replenishment,
+    grams: [{ type: "PLA", color: "branco", grams: 50 }],
+    packaging: [{ skuId: "saco", quantity: 2 }],
+    stock: [{ type: "PLA", color: "branco", grams: 20 }],
+    skus: [{ id: "saco", name: "Saco Kraft", quantity: 1 }],
+    shelfQuantity: 4,
+  })
+  if (!repDone.ok) throw new Error(repDone.message)
+  assertEquals(repDone.skus, [{ id: "saco", name: "Saco Kraft", quantity: -1 }])
+  assertEquals(repDone.warnings, [
+    "O saldo de PLA branco não cobre 50 g. A baixa acontece mesmo assim.",
+    "O saldo de Saco Kraft não cobre 2 un. A baixa acontece mesmo assim.",
+  ])
+
+  const missing = completeProduction({
+    line: started.line,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    packaging: [{ skuId: "inexistente", quantity: 1 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [],
+  })
+  assertEquals(missing, { ok: false, message: "A embalagem não cobre a quantidade." })
+
+  const invalid = completeProduction({
+    line: started.line,
+    grams: [{ type: "PLA", color: "branco", grams: 84 }],
+    packaging: [{ skuId: "saco", quantity: 0 }],
+    stock: [{ type: "PLA", color: "branco", grams: 200 }],
+    skus: [{ id: "saco", quantity: 5 }],
+  })
+  assertEquals(invalid, { ok: false, message: "A embalagem não cobre a quantidade." })
+})

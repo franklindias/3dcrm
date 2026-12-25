@@ -18,7 +18,7 @@ Ao concluir ou falhar uma linha, os gramas sugeridos são os da composição vez
 
 ### Insumo
 
-Quantidade inteira e custo unitário. A compra soma a quantidade, grava o custo dessa compra e gera o gasto. Ajuste de quantidade pede motivo. O mínimo aparece no painel.
+Quantidade inteira e custo unitário. A compra soma a quantidade, grava o custo dessa compra e gera o gasto. Ajuste de quantidade pede motivo. O mínimo aparece no painel. Na baixa da produção ou da reposição, se o saldo não cobrir, o sistema avisa de forma discreta e baixa mesmo assim. O saldo pode ficar negativo até um ajuste com motivo ou nova compra.
 
 ### Prateleira
 

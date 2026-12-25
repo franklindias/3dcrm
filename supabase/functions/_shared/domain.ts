@@ -1413,6 +1413,7 @@ export type ProductionStock = {
 export type ProductionSku = {
   id: string
   quantity: number
+  name?: string
 }
 
 export type ProductionClose =
@@ -1589,19 +1590,26 @@ function takeGrams(
 function takePackaging(
   skus: readonly ProductionSku[],
   packaging: readonly PackagingNeed[],
-): { ok: true; skus: ProductionSku[] } | { ok: false; message: string } {
+): { ok: true; skus: ProductionSku[]; warnings: string[] } | { ok: false; message: string } {
   const next = skus.map((item) => ({ ...item }))
+  const warnings: string[] = []
   for (const item of packaging) {
     if (!Number.isInteger(item.quantity) || item.quantity < 1) {
       return { ok: false, message: PACKAGING_SHORT }
     }
     const index = next.findIndex((row) => row.id === item.skuId)
-    if (index < 0 || next[index].quantity < item.quantity) {
+    if (index < 0) {
       return { ok: false, message: PACKAGING_SHORT }
     }
-    next[index] = { ...next[index], quantity: next[index].quantity - item.quantity }
+    const current = next[index].quantity
+    const balance = current - item.quantity
+    if (current < item.quantity) {
+      const label = next[index].name?.trim() || "embalagem"
+      warnings.push(`O saldo de ${label} não cobre ${item.quantity} un. A baixa acontece mesmo assim.`)
+    }
+    next[index] = { ...next[index], quantity: balance }
   }
-  return { ok: true, skus: next }
+  return { ok: true, skus: next, warnings }
 }
 
 export function completeProduction(input: {
@@ -1635,7 +1643,7 @@ export function completeProduction(input: {
     line: { ...copyLine(input.line), status: "handling", stockPosted: true },
     stock: taken.stock,
     skus: packaged.skus,
-    warnings: taken.warnings,
+    warnings: [...taken.warnings, ...packaged.warnings],
     deducted: true,
   }
 }
@@ -1825,7 +1833,7 @@ export function completeReplenishment(input: {
     stock: taken.stock,
     skus: packaged.skus,
     shelfQuantity,
-    warnings: taken.warnings,
+    warnings: [...taken.warnings, ...packaged.warnings],
     deducted: true,
   }
 }

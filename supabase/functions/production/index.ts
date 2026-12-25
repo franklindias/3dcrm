@@ -276,10 +276,11 @@ async function loadStock(supabase: SupabaseClient, filaments: readonly FilamentG
 async function loadSkus(supabase: SupabaseClient, packaging: readonly PackagingNeed[]): Promise<ProductionSku[]> {
   if (packaging.length === 0) return []
   const ids = packaging.map((item) => asInt(item.skuId, "A embalagem não cobre a quantidade."))
-  const { data, error } = await supabase.from("skus").select("id, quantity").in("id", ids)
+  const { data, error } = await supabase.from("skus").select("id, name, quantity").in("id", ids)
   if (error || !data) throw new Error("Não foi possível produzir.")
-  return (data as { id: number | string; quantity: number | string }[]).map((item) => ({
+  return (data as { id: number | string; name?: string | null; quantity: number | string }[]).map((item) => ({
     id: String(item.id),
+    name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : undefined,
     quantity: asInt(item.quantity, "A embalagem não cobre a quantidade."),
   }))
 }

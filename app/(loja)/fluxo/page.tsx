@@ -279,6 +279,7 @@ export default function Page() {
     ?? (state.notice && !drawerOpen
       ? (orderNotices[state.notice] ?? quoteNotices[state.notice] ?? null)
       : null)
+  const shortBalance = state.balanceNotice ? state.balanceNotice.slice(0, 400) : null
   const body = usePageBody(
     () => renderBoard(),
     [],
@@ -293,6 +294,11 @@ export default function Page() {
           {boardNotice ? (
             <p role="status" className="mb-3 shrink-0 rounded-[6px] bg-[#EDF3EC] px-3 py-2 text-sm text-[#346538]">
               {boardNotice}
+            </p>
+          ) : null}
+          {shortBalance ? (
+            <p role="status" className="mb-3 shrink-0 rounded-[6px] bg-attention-bg px-3 py-1.5 text-[13px] text-attention">
+              {shortBalance}
             </p>
           ) : null}
           {body}
