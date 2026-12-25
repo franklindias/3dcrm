@@ -43,6 +43,8 @@ function refreshOrder(orderId: number) {
   revalidatePath(`/pedidos/${orderId}`)
   revalidatePath("/painel")
   revalidatePath("/produtos")
+  revalidatePath("/estoque/filamento")
+  revalidatePath("/estoque/insumo")
 }
 
 export const finishHandlingAction = clientAction(async function finishHandlingAction(
@@ -91,13 +93,19 @@ export const finishPrintingAction = clientAction(async function finishPrintingAc
   if (orderId == null) return { error: "Escolha um pedido da loja." }
 
   const { supabase, accessToken } = await requireSession()
-  const { error } = await supabase.functions.invoke("production", {
+  const { data, error } = await supabase.functions.invoke("production", {
     body: { action: "finishPrinting", orderId },
     headers: { Authorization: `Bearer ${accessToken}` },
   })
   if (error) return { error: await invokeError(error, "Não foi possível concluir a impressão.") }
 
   refreshOrder(orderId)
+  const warnings = Array.isArray(data?.warnings)
+    ? data.warnings.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+    : []
+  if (warnings.length > 0) {
+    redirect(`/fluxo?ok=manipulacao&texto=${encodeURIComponent(warnings.join(" "))}`)
+  }
   redirect("/fluxo?ok=manipulacao")
 })
 

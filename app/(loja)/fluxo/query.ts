@@ -5,6 +5,7 @@ export type FlowParams = OrderDetailParams & {
   pedido?: string
   orcamento?: string
   ok?: string
+  texto?: string
 }
 
 const okText: Record<string, string> = {
@@ -22,6 +23,7 @@ export type FlowState = {
   notice?: string
   readyNotice: boolean
   okNotice: string | null
+  balanceNotice: string | null
 }
 
 function idFrom(raw: string | undefined): string | null {
@@ -40,6 +42,7 @@ export function parseFlow(params: FlowParams): FlowState {
     notice: detail.notice,
     readyNotice: params.ok === "pronto",
     okNotice: params.ok ? okText[params.ok] ?? null : null,
+    balanceNotice: typeof params.texto === "string" && params.texto.trim() ? params.texto.trim() : null,
   }
 }
 
@@ -78,4 +81,4 @@ export function flowOrderHref(
   })
 }
 
-export const flowDrawerSearch = ["pedido", "orcamento", "parte", "pagar", "aviso", "ok"] as const
+export const flowDrawerSearch = ["pedido", "orcamento", "parte", "pagar", "aviso", "ok", "texto"] as const
